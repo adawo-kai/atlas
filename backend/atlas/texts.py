@@ -67,13 +67,14 @@ METRICS = {
 TABLES = {
     "land_use": ("Land use", "Использование территории"), "largest_green": ("Largest green areas", "Крупнейшие зелёные территории"),
     "access_by_category": ("Access by type of service", "Доступность по видам услуг"), "catchment": ("What can be reached", "Что доступно"),
+    "coverage_by_district": ("Share within reach by district", "Доля в доступности по районам"),
     "area_comparison": ("Areas side by side", "Территории рядом"), "scenario_comparison": ("Baseline and scenario", "Сейчас и по сценарию"),
     "changes": ("Changes in the scenario", "Изменения в сценарии"), "versions": ("Compared data", "Сравниваемые данные"),
 }
 COLUMNS = {
     "land_use": ("Use", "Использование"), "objects": ("Objects", "Объектов"), "area": ("Area", "Площадь"), "share": ("Share of the area", "Доля территории"),
     "name": ("Name", "Название"), "category": ("Category", "Категория"), "facilities": ("Facilities considered", "Учтено объектов"),
-    "coverage_share": ("Within reach", "В доступности"), "median_time": ("Median walk", "Медианное время"), "mean_reachable": ("Reachable, average", "Доступно в среднем"),
+    "uncovered": ("Out of reach", "Вне доступности"), "coverage_share": ("Within reach", "В доступности"), "median_time": ("Median walk", "Медианное время"), "mean_reachable": ("Reachable, average", "Доступно в среднем"),
     "minutes": ("Time", "Время"), "distance": ("Distance", "Расстояние"), "buildings": ("Buildings", "Зданий"), "metric": ("Indicator", "Показатель"),
     "before": ("Baseline", "Сейчас"), "after": ("Scenario", "Сценарий"), "difference": ("Difference", "Разница"), "change_pct": ("Change", "Изменение"),
     "op": ("Action", "Действие"), "version": ("Version", "Версия"), "observed_on": ("Date of data", "Дата данных"),
@@ -263,7 +264,7 @@ def quantity(v, unit: str, lang: str, signed: bool = False) -> str:
     elif unit == "min":
         d = 0 if float(a).is_integer() else 1
     elif unit in ("pct", "pp", "decimal", "per_km2"):
-        d = 1
+        d = 2 if unit == "pp" and 0 < a < 0.1 else 1  # a small change must not read as "+0.0"
     elif unit in ("count_of", "per_ha", "ratio"):
         d = 2
     else:

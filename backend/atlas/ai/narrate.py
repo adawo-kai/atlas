@@ -55,8 +55,11 @@ def claims(run: AnalysisRun, lang: str, place: str | None = None) -> list[dict]:
         add(f"{q('coverage_share')} of {unit} ({q(unit + '_covered')} of {q(unit + '_total')}) are within {q('threshold_distance')} {way[0]} of the nearest object in the category “{cat()}”.",
             f"До категории «{cat()}» не дальше {q('threshold_distance')} {way[1]}: {q('coverage_share')} {'зданий' if unit == 'buildings' else 'ячеек'} ({q(unit + '_covered')} из {q(unit + '_total')}).",
             "coverage_share", f"{unit}_covered", f"{unit}_total")
-        add(f"{q(unit + '_uncovered')} {unit} are out of reach; they are the pale cells on the map.",
-            f"Вне доступности {q(unit + '_uncovered')} {'зданий' if unit == 'buildings' else 'ячеек'}, на карте это бледные ячейки.", f"{unit}_uncovered")
+        add(f"{q(unit + '_uncovered')} {unit} are out of reach.",
+            f"Вне доступности {q(unit + '_uncovered')} {'зданий' if unit == 'buildings' else 'ячеек'}.", f"{unit}_uncovered")
+        if by := t.get("coverage_by_district"):
+            listed = "; ".join(f"{r[0]} {quantity(r[3], 'pct', lang)}" for r in by[:8])
+            add(f"Share within reach by district, lowest first: {listed}.", f"Доля в доступности по районам, от худшего: {listed}.", "coverage_share")
     if k in ("accessibility", "district_overview") and "access_by_category" in t:
         rows = [r for r in t["access_by_category"] if r[2] is not None]
         if "access_all_share" in m:

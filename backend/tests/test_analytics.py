@@ -172,3 +172,13 @@ def test_wrong_areas_are_refused(db, city, area):
 def test_same_input_same_output(db, city):
     a, b = (values(db, city, "accessibility", {"minutes": 10})[1]["result"] for _ in range(2))
     assert a == b
+
+
+def test_coverage_by_district_adds_up(db, city):
+    from atlas.analytics.registry import execute
+    out = execute(db, city, "facility_coverage", {"category": "park", "minutes": 5})["result"]
+    total = {m["key"]: m["value"] for m in out["metrics"]}
+    rows = next(t for t in out["tables"] if t["key"] == "coverage_by_district")["rows"]
+    assert [r[0] for r in rows] == ["East", "West"]  # the park stands in the west, so the east comes first
+    assert sum(r[1] for r in rows) == total["buildings_total"] and sum(r[2] for r in rows) == total["buildings_uncovered"]
+    assert rows[0][3] < rows[1][3]

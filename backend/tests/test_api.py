@@ -325,3 +325,14 @@ def test_delete_needs_the_name(team):
     team.owner.post(f"{team.base}/delete", {"name": "wrong"}, 422)
     team.owner.post(f"{team.base}/delete", {"name": "Grid city"}, 204)
     team.owner.get(f"{team.base}/overview", 404)
+
+
+def test_password_reset_by_the_server_administrator(team):
+    from atlas.admin import reset_password
+    assert reset_password("nobody@example.com") is None
+    new = reset_password(team.owner.email.upper())
+    team.owner.get("/auth/me", 401)  # old sessions end
+    team.owner.http.cookies.clear()
+    team.owner.post("/auth/login", {"email": team.owner.email, "password": team.owner.password}, 401)
+    team.owner.post("/auth/login", {"email": team.owner.email, "password": new}, 200)
+    assert any(x["action"] == "user.password_reset" for x in team.owner.get(f"/organizations/{team.org}/audit")["items"])

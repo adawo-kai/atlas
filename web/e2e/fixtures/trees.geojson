@@ -1,0 +1,5 @@
+{"type":"FeatureCollection","features":[
+{"type":"Feature","id":"t1","properties":{"name":"Test tree one"},"geometry":{"type":"Point","coordinates":[74.6035,42.8745]}},
+{"type":"Feature","id":"t2","properties":{"name":"Test tree two"},"geometry":{"type":"Point","coordinates":[74.6055,42.8752]}},
+{"type":"Feature","id":"t3","properties":{"name":"Test tree three"},"geometry":{"type":"Point","coordinates":[74.6075,42.8748]}},
+{"type":"Feature","id":"broken","properties":{"name":"No place"},"geometry":null}]}

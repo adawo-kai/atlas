@@ -169,7 +169,9 @@ def delete_layer(layer_id: uuid.UUID, ctx: WS("map.edit")):
 # Small shapes that would cover less than a pixel are left out at low zoom. This affects only drawing, never calculations.
 TILE = text("""
 with t as (select ST_TileEnvelope(:z, :x, :y) env, ST_Transform(ST_TileEnvelope(:z, :x, :y, margin => 0.03), 4326) box),
-q as (select f.id::text as id, f.name, f.kind, case when f.category = 'building' and f.props->>'building:levels' ~ '^[0-9]{1,3}(\\.[0-9]+)?$' then (f.props->>'building:levels')::float end as levels,
+q as (select f.id::text as id, f.name, f.kind,
+             -- The name of a large area is written once, in the tile that holds its middle, and not in every tile it crosses.
+             case when f.category in ('boundary', 'park') and ST_Contains(ST_Transform(t.env, 4326), ST_PointOnSurface(ST_Intersection(f.geom, (select extent from workspaces where id = :ws)))) then f.name end as label, case when f.category = 'building' and f.props->>'building:levels' ~ '^[0-9]{1,3}(\\.[0-9]+)?$' then (f.props->>'building:levels')::float end as levels,
              ST_AsMVTGeom(ST_Transform(f.geom, 3857), t.env, 4096, 96, true) as geom
         from features f, t
        where f.version_id = :v and f.category = :c and f.geom && t.box
@@ -184,7 +186,7 @@ def tile(version_id: uuid.UUID, category: Category, z: int, x: int, y: int, ctx:
     if not ctx.db.scalar(select(DatasetVersion.id).join(Dataset, Dataset.id == DatasetVersion.dataset_id).where(DatasetVersion.id == version_id, Dataset.workspace_id == ctx.workspace.id)):
         raise not_found("Tile")
     pixel = 0 if z >= 14 else 360 / (512 * 2**z) * 1.2
-    data = ctx.db.execute(TILE, {"z": z, "x": x, "y": y, "v": version_id, "c": category, "px": pixel}).scalar()
+    data = ctx.db.execute(TILE, {"z": z, "x": x, "y": y, "v": version_id, "c": category, "px": pixel, "ws": ctx.workspace.id}).scalar()
     return Response(bytes(data or b""), media_type="application/vnd.mapbox-vector-tile", headers={"Cache-Control": "private, max-age=300"})
 
 

@@ -30,7 +30,7 @@ ANALYSES = {a.kind: a for a in (
     Analysis("spatial_distribution", "urban", urban.DistributionParams, urban.spatial_distribution),
     Analysis("area_comparison", "urban", change.AreasParams, change.area_comparison),
     Analysis("green_space", "environment", urban.GreenParams, urban.green_space),
-    Analysis("facility_coverage", "mobility", mobility.CoverageParams, mobility.facility_coverage),
+    Analysis("facility_coverage", "mobility", mobility.CoverageParams, mobility.facility_coverage, version="1.1"),
     Analysis("accessibility", "mobility", mobility.AccessParams, mobility.accessibility),
     Analysis("catchment", "mobility", mobility.CatchmentParams, mobility.catchment),
     Analysis("route", "mobility", mobility.RouteParams, mobility.route),

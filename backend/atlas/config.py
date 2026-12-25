@@ -17,6 +17,7 @@ class Settings(BaseSettings):
     session_days: int = 14
     cookie_secure: bool = False
     allow_registration: bool = True
+    registrations_per_hour: int = 10  # from one network address
     # Proxies whose X-Forwarded-For header is believed (the Next.js server in front of the API).
     trusted_proxies: list[str] = ["127.0.0.1", "::1"]
 

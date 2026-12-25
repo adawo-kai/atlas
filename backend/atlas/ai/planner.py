@@ -70,7 +70,7 @@ def plan(question: str, ctx: tools.ToolContext) -> Plan:
         return Plan("compare_areas", [("compare_areas", {"areas": areas, **timed})])
     if re.search(r"(added|removed|changed|new building|since 20|over time|histor|latest (import|data)|добав|измени|исчез|снес|постро|появи|с 20\d\d|за последн|истори)", text):
         return Plan("history", [("changes_over_time", {"category": category or "building", "area": area})])
-    reach = re.search(r"(access|within|walk|reach|lack|gap|limited|coverage|near|far from|shortage|short of|underserved|well.?served|poorly|доступ|обеспечен|дефицит|мало |хвата|пешк|дойти|не хвата|нехват|охват|далеко|рядом|вблизи|пешей)", text)
+    reach = re.search(r"(access|within|walk|reach|lack|gap|limited|coverage|near|far from|from an? |\d+.?(?:min|мин)|shortage|short of|underserved|well.?served|poorly|доступ|обеспечен|дефицит|мало |хвата|пешк|дойти|не хвата|нехват|охват|далеко|рядом|вблизи|пешей)", text)
     if reach and category in ("school", "healthcare", "park", "public_facility", "transit_stop", "public_space"):
         return Plan("coverage", [("service_coverage", {"category": category, "area": area, **timed})])
     if reach and category == "green":

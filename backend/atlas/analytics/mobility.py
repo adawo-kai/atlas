@@ -80,6 +80,23 @@ def facility_coverage(env: Env, p: CoverageParams) -> None:
     hit = np.bincount(idx[ok], weights=covered[ok].astype(float), minlength=len(grid.cells))
     env.geo = collection([feature(env.lonlat(c), value=round(h / t * 100, 1), n=int(t)) for c, t, h in zip(grid.cells, total, hit) if t], "value", "share",
                          unit="pct", title="coverage_share", cell_m=grid.edge_m)
+    if start.from_buildings and (rows := _by_district(env, start.xy, covered)):
+        env.table("coverage_by_district", [("name", "text"), ("buildings", "count"), ("uncovered", "count"), ("coverage_share", "pct")], rows)
+
+
+def _by_district(env: Env, xy: np.ndarray, covered: np.ndarray, least: int = 20) -> list[list]:
+    """The same buildings grouped by mapped district, the lowest share first. Only the part of a district inside the study area counts."""
+    if not env.load("eff_bnd", ["boundary"]):
+        return []
+    points, rows = shapely.points(xy), []
+    for name, wkb in env.q("select name, ST_AsBinary(geom) from eff_bnd where name is not null order by id"):
+        shape = shapely.from_wkb(wkb)
+        shapely.prepare(shape)
+        inside = shapely.contains(shape, points)
+        if (n := int(inside.sum())) >= least:
+            hit = int(covered[inside].sum())
+            rows.append([name, n, n - hit, hit / n * 100])
+    return sorted(rows, key=lambda r: r[3]) if len(rows) > 1 else []
 
 
 class AccessParams(Params):

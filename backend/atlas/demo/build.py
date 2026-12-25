@@ -15,10 +15,13 @@ from geoalchemy2.shape import from_shape
 from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
+from ..analytics import registry
 from ..geo import crs
 from ..geo.ingest import ingest
 from ..models import (
+    AnalysisRun,
     Dataset,
+    DatasetVersion,
     Layer,
     Organization,
     Scenario,
@@ -98,8 +101,53 @@ def fill_demo(db: Session, ws: Workspace, progress: Callable[[str, int], None] =
     # Districts carry official names in several languages; use the one of the organization.
     db.execute(text("""update features f set name = coalesce(f.props->>:key, f.name) from dataset_versions v join datasets d on d.id = v.dataset_id
         where f.version_id = v.id and d.workspace_id = :ws and f.props ? :key"""), {"key": "name:ru" if ru else "name:en", "ws": ws.id})
+    _translate(db, ws, ru)
     progress("demo_scenario", 95)
     _scenario(db, ws, ru)
+    _first_results(db, ws)
+
+
+# Places the source names only in the local language, or not in both of ours. The original name stays in the attributes.
+PLACES = {
+    "Эркиндик бульвары": ("Erkindik Boulevard", "Бульвар Эркиндик"), "Э.З. Гареев атындагы ботаникалык бак": ("Gareev Botanical Garden", "Ботанический сад им. Гареева"),
+    "Элдер достугу сквери": ("Friendship of Peoples Square", "Сквер Дружбы народов"), "Вокзалдын жанындагы сквер": ("Station Square Garden", "Сквер у вокзала"),
+    "Парк имени Кычана Джакыпова": ("Kychan Dzhakypov Park", "Парк имени Кычана Джакыпова"), "Сквер Театральный": ("Theatre Garden", "Театральный сквер"),
+    "Т. Усубалиев атындагы аянты": ("T. Usubaliev Square", "Площадь Т. Усубалиева"), "Ала-Арча көрүстөнү": ("Ala-Archa Cemetery", "Кладбище Ала-Арча"),
+    "Таттыбүбү атындагы гүл бакча": ("Tattybubu Garden", "Сквер имени Таттыбюбю Турсунбаевой"), "Жаштар сейил багы": ("Youth Park", "Молодёжный парк"),
+    "Чыгыш Чоң Чүй каналы": ("Eastern Big Chuy Canal", "Восточный Большой Чуйский канал"), "Т. Садыков атындагы музей": ("T. Sadykov Museum", "Музей Т. Садыкова"),
+    "Радуга бала бакчасы": ("Raduga Kindergarten", "Детский сад «Радуга»"), "№10 мектеп": ("School No. 10", "Школа № 10"), "№12 мектеп": ("School No. 12", "Школа № 12"),
+    "№4 жалпы билим берүү мектеби": ("School No. 4", "Школа № 4"), "Жоомарт Бөкөнбаев": ("Zhoomart Bokonbaev", "Жоомарта Боконбаева"),
+    "М.М. Мамакеев атындагы Улуттук хирургия борбору": ("Mamakeev National Surgery Centre", "Национальный хирургический центр им. М. М. Мамакеева"),
+    "К. И. Скрябин атындагы Кыргыз улуттук агрардык университети": ("Skryabin National Agrarian University", "Национальный аграрный университет им. К. И. Скрябина"),
+    "Т.Сатылганов атындагы №69 окуу-тарбия комплекс-гимназиясы": ("T. Satylganov Gymnasium No. 69", "Гимназия № 69 им. Т. Сатылганова"),
+    "Мүмкүнчүлүгү чектелген балдар үчүн №30 жардамчы мектеби": ("Special School No. 30", "Вспомогательная школа № 30"),
+    "Б.Н. Ельцин атындагы Кыргыз-Орус Славян университети": ("Kyrgyz-Russian Slavic University", "Кыргызско-Российский Славянский университет"),
+}
+STREET = " көчөсү"
+
+
+def _translate(db: Session, ws: Workspace, ru: bool) -> None:
+    mine = "from dataset_versions v join datasets d on d.id = v.dataset_id where f.version_id = v.id and d.workspace_id = :ws"
+    for source, names in PLACES.items():
+        db.execute(text(f"update features f set name = :to {mine} and f.name = :name"), {"ws": ws.id, "name": source, "to": names[ru]})
+    db.execute(text(f"update features f set name = replace(f.name, :word, :to) {mine} and f.name like '%' || :word"), {"ws": ws.id, "word": STREET, "to": ", улица" if ru else " St"})
+
+
+def _first_results(db: Session, ws: Workspace) -> None:
+    """Ordinary calculations put into the queue, so a new city opens with an overview and not with empty pages."""
+    from .. import jobs  # jobs imports this module
+
+    version = db.scalar(select(ScenarioVersion.id).join(Scenario).where(Scenario.workspace_id == ws.id))
+    buildings = db.scalar(select(DatasetVersion.dataset_id).join(Dataset, Dataset.id == DatasetVersion.dataset_id).where(Dataset.workspace_id == ws.id, Dataset.category == "building").limit(1))
+    dated = db.scalars(select(DatasetVersion.id).where(DatasetVersion.dataset_id == buildings).order_by(DatasetVersion.observed_on)).all()
+    wanted = [("district_overview", {"minutes": 10, "categories": ["school", "healthcare", "park", "transit_stop"]}, None), ("green_space", {}, None),
+              ("facility_coverage", {"category": "park", "minutes": 10}, None), ("scenario_comparison", {"minutes": 10}, version)]
+    if len(dated) > 1:
+        wanted.append(("temporal_change", {"dataset_id": str(buildings), "from_version": str(dated[0]), "to_version": str(dated[-1])}, None))
+    for kind, params, scenario in wanted:
+        job = jobs.enqueue(db, ws, "analysis", {"name": kind}, ws.created_by)
+        db.add(AnalysisRun(workspace_id=ws.id, kind=kind, params=registry.parse_params(kind, params).model_dump(mode="json"), scenario_version_id=scenario, created_by=ws.created_by, job_id=job.id))
+    db.flush()
 
 
 def _scenario(db: Session, ws: Workspace, ru: bool) -> None:

@@ -3,17 +3,20 @@ from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import text
 
+from .config import settings
 from .db import session_scope
 from .errors import AtlasError
 
-LIMITS = {  # action: (hits, seconds)
-    "login": (10, 300), "login_ip": (60, 300), "register": (10, 3600), "import": (60, 3600), "analysis": (300, 3600),
+LIMITS = {  # action: (hits, seconds); the limit of registrations comes from the settings
+    "login": (10, 300), "login_ip": (60, 300), "register": (0, 3600), "import": (60, 3600), "analysis": (300, 3600),
     "ai": (120, 3600), "report": (60, 3600), "invite": (50, 3600), "password": (10, 3600),
 }
 
 
 def hit(action: str, who: str) -> None:
     limit, seconds = LIMITS[action]
+    if action == "register":
+        limit = settings().registrations_per_hour
     now = datetime.now(UTC)
     start = datetime.fromtimestamp(now.timestamp() // seconds * seconds, UTC)
     # Its own transaction: a failed login rolls back the request but must still be counted.

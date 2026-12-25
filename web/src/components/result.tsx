@@ -1,0 +1,165 @@
+'use client'
+import { useTranslations } from 'next-intl'
+import Link from 'next/link'
+import { useMemo, useRef, type ReactNode } from 'react'
+import { api, download } from '@/lib/api'
+import { useFormat } from '@/lib/format'
+import { useCan, useErrorText, useLayers, useRun, useWorkspace, useWrite, useWsId } from '@/lib/hooks'
+import { scaleOf } from '@/lib/scale'
+import type { Cell, Change, Geo, MetricRef, Run, Source, Table } from '@/lib/types'
+import { CityMap, type MapHandle } from './map'
+import { Button, Empty, ErrorNote, Loading, Menu, Pill, Progress, useToast } from './ui'
+
+const NUMERIC = new Set(['m2', 'm', 'pct', 'pp', 'count', 'min', 'per_ha', 'ratio', 'count_of', 'km', 'ha'])
+const isRef = (c: Cell): c is MetricRef => typeof c === 'object' && c !== null
+
+export function ResultTable({ table, limit }: { table: Table; limit?: number }) {
+  const f = useFormat()
+  const byRow = table.columns.some((c) => c.unit === 'metric' || c.unit === 'value')
+  const rows = limit ? table.rows.slice(0, limit) : table.rows
+  return (
+    <div className="table">
+      <table className="compact">
+        <caption className="vh">{table.title}</caption>
+        <thead><tr>{table.columns.map((c, i) => <th key={c.key} scope="col" className={i && (NUMERIC.has(c.unit) || byRow) ? 'right' : ''}>{c.label}</th>)}</tr></thead>
+        <tbody>
+          {rows.map((row, i) => {
+            const own = isRef(row[0]) ? row[0].unit ?? null : null
+            return (
+              <tr key={i}>
+                {row.map((cell, j) => {
+                  const column = table.columns[j]
+                  if (isRef(cell)) return <td key={j}>{cell.label}</td>
+                  if (typeof cell !== 'number') return <td key={j} className={j && byRow ? 'right' : ''}>{cell === null ? '–' : column.unit === 'date' ? f.day(cell) : cell}</td>
+                  const difference = column.key === 'difference'
+                  const unit = column.unit === 'pct' && column.key !== 'share' && own ? 'pct' : own && !NUMERIC.has(column.unit) ? (difference && own === 'pct' ? 'pp' : own) : column.unit
+                  const signed = difference || (own !== null && column.unit === 'pct')
+                  return <td key={j} className="right">{f.quantity(cell, unit, signed)}</td>
+                })}
+              </tr>
+            )
+          })}
+        </tbody>
+      </table>
+    </div>
+  )
+}
+
+export function Legend({ geo }: { geo: Geo }) {
+  const t = useTranslations()
+  const { legend } = useMemo(() => scaleOf(geo), [geo])
+  if (!legend.length) return null
+  const unit = geo.scale === 'steps' ? 'min' : ''
+  return <div className="legend">{legend.map((e) => <span key={e.label}><i style={{ background: e.color }} />{e.key && t.has(`kinds.${e.label}`) ? t(`kinds.${e.label}`) : e.label}{unit && ` ${t('units.min')}`}</span>)}</div>
+}
+
+export function Sources({ sources }: { sources: Source[] }) {
+  const t = useTranslations()
+  const f = useFormat()
+  const id = useWsId()
+  return (
+    <ul className="list">
+      {sources.map((s) => (
+        <li key={s.version_id}>
+          <Link className="link" href={`/w/${id}/data/${s.dataset_id}`}>{s.name}</Link>{s.synthetic && <> <Pill tone="warning">{t('data.synthetic')}</Pill></>}
+          <div className="small muted">{[s.provider, s.observed_on ? t('data.asOf', { date: f.day(s.observed_on) }) : t('data.noDate'), t('data.versionN', { n: s.version }), s.license, t('data.objects', { n: s.features_used })].filter(Boolean).join(' · ')}</div>
+        </li>
+      ))}
+    </ul>
+  )
+}
+
+/** Where a result comes from: data, method, assumptions, limits. Shown with every result. */
+export function Basis({ run }: { run: Run }) {
+  const t = useTranslations()
+  const r = run.result!
+  return (
+    <section className="panel stack" aria-label={t('result.basis')}>
+      <div className="stack tight"><h2>{t('result.sources')}</h2><Sources sources={run.sources ?? []} /></div>
+      <div className="stack tight"><h3>{t('result.method')}</h3><p>{run.method?.method}</p></div>
+      {r.assumptions.length > 0 && <div className="stack tight"><h3>{t('result.assumptions')}</h3><ul className="bullets">{r.assumptions.map((a) => <li key={a.text}>{a.text}</li>)}</ul></div>}
+      {r.completeness.length > 0 && (
+        <div className="stack tight"><h3>{t('result.completeness')}</h3>
+          <ul className="bars">{r.completeness.map((c) => <li key={c.key}><span>{c.label}</span><span className="num">{Math.round(c.share * 100)}%</span><div><i style={{ width: `${c.share * 100}%` }} /></div></li>)}</ul>
+        </div>
+      )}
+      <div className="stack tight"><h3>{t('result.limitations')}</h3><ul className="bullets">{r.limitations.map((a) => <li key={a.text}>{a.text}</li>)}</ul></div>
+    </section>
+  )
+}
+
+const BACKDROP = ['road', 'water', 'park', 'boundary']
+
+export function RunMap({ run, changes }: { run: Run; changes?: Change[] }) {
+  const ws = useWorkspace()
+  const layers = useLayers()
+  const handle = useRef<MapHandle | null>(null)
+  const t = useTranslations()
+  const quiet = useMemo(() => (layers.data?.items ?? []).filter((l) => l.category && BACKDROP.includes(l.category) && l.version_id).map((l) => ({ ...l, visible: true, opacity: l.category === 'road' ? 0.5 : 0.45, filter: null, style: { label: l.category === 'boundary' } })), [layers.data])
+  if (!ws.data || !run.geo?.features.length) return null
+  const area = run.params.area as { type?: string } | undefined
+  return (
+    <figure className="stack tight">
+      <div className="framed"><CityMap workspace={ws.data.id} bbox={ws.data.bbox} layers={quiet} label={t('result.mapOf', { title: run.title })} result={run.geo} changes={changes} outline={area?.type && area.type !== 'workspace' ? run.result!.area.outline : null} handle={handle} /></div>
+      <figcaption className="row between wrap"><Legend geo={run.geo} /></figcaption>
+    </figure>
+  )
+}
+
+export function RunActions({ run, onDeleted }: { run: Run; onDeleted?: () => void }) {
+  const t = useTranslations()
+  const say = useToast()
+  const text = useErrorText()
+  const can = useCan()
+  const id = useWsId()
+  const fail = (e: unknown) => say(text(e), true)
+  const layer = useWrite<void>((_, base) => api(`${base}/layers`, { body: { name: run.title, run_id: run.id } }), ['layers'], () => say(t('result.layerAdded')))
+  const remove = useWrite<void>((_, base) => api(`${base}/analyses/${run.id}`, { method: 'DELETE' }), ['analyses', 'layers'], onDeleted)
+  const save = (fmt: string) => download(`/workspaces/${id}/analyses/${run.id}/export/${fmt}`, `atlas.${fmt}`).catch(fail)
+  return (
+    <div className="row wrap">
+      {can('map.edit') && run.geo?.features.length ? <Button icon="layers" disabled={layer.isPending} onClick={() => layer.mutate(undefined, { onError: fail })}>{t('result.toMap')}</Button> : null}
+      <Menu label={t('common.more')} icon="more" align="right">
+        {(close) => (
+          <>
+            <button className="item" onClick={() => { close(); void save('csv') }}>{t('result.csv')}</button>
+            <button className="item" onClick={() => { close(); void save('geojson') }}>{t('result.geojson')}</button>
+            {can('analysis.run') && onDeleted && <button className="item down" onClick={() => { close(); remove.mutate(undefined, { onError: fail }) }}>{t('common.delete')}</button>}
+          </>
+        )}
+      </Menu>
+    </div>
+  )
+}
+
+/** A finished calculation: what was found, the figures, the map, the tables, and what it rests on. */
+export function RunView({ id, onDeleted, changes, head = true, extra }: { id: string; onDeleted?: () => void; changes?: Change[]; head?: boolean; extra?: ReactNode }) {
+  const t = useTranslations()
+  const f = useFormat()
+  const run = useRun(id)
+  const r = run.data
+  if (run.error) return <ErrorNote error={run.error} />
+  if (!r) return <Loading height={320} />
+  if (r.status === 'queued' || r.status === 'running') return <div className="panel stack" role="status"><h2>{t('result.running', { title: r.title })}</h2><Progress value={r.status === 'running' ? 45 : 10} label={t('status.running')} /><p className="muted">{t('result.runningText')}</p></div>
+  if (r.status === 'failed') return <Empty title={t('result.failed', { title: r.title })}>{r.error_code && t.has(`errors.${r.error_code}`) ? t(`errors.${r.error_code}`) : r.error}</Empty>
+  const hypothetical = !!r.scenario
+  const main = r.result!.metrics.filter((m) => m.value !== null)
+  const [first, ...rest] = r.statements ?? []
+  return (
+    <div className="stack" style={{ gap: 24 }} data-testid="run" data-kind={r.kind}>
+      {head && (
+        <div className="head">
+          <div><h2>{r.title}</h2><p className="small">{[r.area ?? t(((r.params.area as { type?: string })?.type ?? 'workspace') === 'workspace' ? 'area.workspace' : 'area.drawn'), f.time(r.created_at), r.created_by].filter(Boolean).join(' · ')}</p></div>
+          <RunActions run={r} onDeleted={onDeleted} />
+        </div>
+      )}
+      {hypothetical && <p className="note warning">{t('result.hypothetical')}</p>}
+      {first && <div className="stack tight"><p className="finding"><strong>{first.text}</strong></p>{rest.length > 0 && <ul className="bullets">{rest.map((s) => <li key={s.text}>{s.text}</li>)}</ul>}</div>}
+      {main.length > 0 && <dl className="kpis">{main.slice(0, 8).map((m) => { const [n, u] = f.parts(m.value!, m.unit); return <div key={m.key + m.label} className="kpi"><dt>{m.label}</dt><dd>{n}<small>{u}</small></dd><p>{t(`kind.${m.kind}`)}</p></div> })}</dl>}
+      {extra}
+      <RunMap run={r} changes={changes} />
+      {r.result!.tables.filter((x) => x.rows.length).map((x) => <section key={x.key} className="stack tight"><h2>{x.title}</h2><ResultTable table={x} /></section>)}
+      <Basis run={r} />
+    </div>
+  )
+}
