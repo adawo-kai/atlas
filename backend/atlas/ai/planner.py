@@ -1,0 +1,96 @@
+"""Local question understanding: keyword rules in English and Russian that choose a tool. No model, no network, no cost.
+
+It recognises a fixed set of questions and says so when it does not understand, instead of guessing.
+"""
+import re
+from dataclasses import dataclass, field
+
+from . import tools
+
+CATEGORY_WORDS = [  # first match wins, so the more specific words stand first
+    ("transit_stop", r"\b(bus stop|stops?\b|transit|останов(?:к|ок)|автобус)"), ("healthcare", r"(hospital|clinic|pharmac|doctor|health|больниц|клиник|аптек|поликлиник|медицин|врач)"),
+    ("school", r"(school|kindergarten|universit|college|educat|школ|детск\w* сад|садик|университет|вуз|образован)"),
+    ("public_space", r"(playground|sports? ground|square\b|детск\w* площад|спортивн\w* площад|спортплощад)"),
+    ("park", r"(\bparks?\b|\bпарк(?!ов\w* автом|инг))"), ("public_facility", r"(librar|museum|police|post office|theat|public facilit|библиотек|музе|полици|почт|театр|учрежден)"),
+    ("building", r"(building|house|здани|дома\b|домов|строени)"), ("green", r"(lawn|garden|\bgreen|зелен|зелён|газон|сквер)"), ("road", r"(street|road|улиц|дорог)"),
+    ("water", r"(river|canal|water|pond|рек[аи]|канал|водо|пруд)"),
+]
+MISSING = [  # subjects ATLAS has no data for
+    ("population", r"(population|resident|inhabitant|how many people|demograph|населен|жител|сколько людей|демограф)"),
+    ("traffic", r"(traffic|congestion|трафик|пробк|интенсивност\w* движен)"), ("prices", r"(price|rent\b|cost of|цен[аы]\b|стоимост|аренд)"),
+    ("air and noise", r"(air quality|pollution|noise|smog|качеств\w* воздух|загрязнен|смог|шум)"), ("crime", r"(crime|преступ)"),
+    ("weather and climate", r"(temperature|climate|flood|weather|температур|климат|затоплен|погод)"), ("income", r"(income|salary|gdp|доход|зарплат)"),
+]
+
+
+@dataclass
+class Plan:
+    intent: str
+    steps: list[tuple[str, dict]] = field(default_factory=list)
+    subject: str | None = None
+
+
+def _category(text: str) -> str | None:
+    return next((c for c, rx in CATEGORY_WORDS if re.search(rx, text)), None)
+
+
+def _stem(name: str) -> str:
+    """The distinctive word of a district name, shortened so that Russian case endings still match."""
+    words = [w for w in re.findall(r"\w+", name.casefold()) if w not in ("district", "район", "району", "районы", "city", "the")]
+    word = max(words, key=len, default="")
+    return word[: max(4, len(word) - 2)]
+
+
+def plan(question: str, ctx: tools.ToolContext) -> Plan:
+    text = question.casefold().replace("ё", "е")
+    known = tools.districts(ctx)
+    named = []
+    for _, name, aliases in known:
+        if any((s := _stem(a)) and re.search(rf"\b{re.escape(s)}", text) for a in {name, *aliases}):
+            named.append(name)
+    area = named[0] if named else "selected" if ctx.focus_area and not re.search(r"(whole|entire|all the city|вс[яюе][йм]? (город|област)|всему городу|весь город)", text) else None
+    minutes = re.search(r"(\d{1,2})\s*-?\s*(min|мин)", text)
+    walk = min(45, max(3, int(minutes[1]))) if minutes else None
+    timed = {"minutes": walk} if walk else {}
+    category = _category(text)
+
+    for subject, rx in MISSING:
+        if re.search(rx, text):
+            return Plan("unavailable", [("list_datasets", {})], subject)
+    if re.search(r"(how (is|was|are|do you|did you).*(calculat|measur|comput)|method|explain how|как (счита|посчит|рассчит|вычисл|измер)|метод)", text):
+        kind = ("scenario_comparison" if re.search(r"(scenario|сценари)", text) else "temporal_change" if re.search(r"(change|histor|измен|истори)", text)
+                else "building_density" if re.search(r"(densit|плотност|застро)", text) else "green_space" if re.search(r"(green|зелен)", text)
+                else "land_use" if re.search(r"(land use|использован)", text) else "facility_coverage" if re.search(r"(coverage|охват)", text) else "accessibility")
+        return Plan("method", [("explain_method", {"kind": kind})])
+    if re.search(r"(scenario|сценари|what if|что если|что будет)", text):
+        return Plan("scenario", [("compare_scenario", timed)])
+    comparing = re.search(r"(compar|versus|\bvs\b|which district|differ|сравн|какой район|в каком районе|отлича)", text)
+    if comparing and (len(named) > 1 or (not named and len(known) > 1 and re.search(r"(district|район)", text)) or (len(named) == 1 and ctx.focus_area)):
+        areas = named if len(named) > 1 else [*named, "selected"] if named else [n for _, n, _ in known][:8]
+        return Plan("compare_areas", [("compare_areas", {"areas": areas, **timed})])
+    if re.search(r"(added|removed|changed|new building|since 20|over time|histor|latest (import|data)|добав|измени|исчез|снес|постро|появи|с 20\d\d|за последн|истори)", text):
+        return Plan("history", [("changes_over_time", {"category": category or "building", "area": area})])
+    reach = re.search(r"(access|within|walk|reach|lack|gap|limited|coverage|near|far from|shortage|short of|underserved|well.?served|poorly|доступ|обеспечен|дефицит|мало |хвата|пешк|дойти|не хвата|нехват|охват|далеко|рядом|вблизи|пешей)", text)
+    if reach and category in ("school", "healthcare", "park", "public_facility", "transit_stop", "public_space"):
+        return Plan("coverage", [("service_coverage", {"category": category, "area": area, **timed})])
+    if reach and category == "green":
+        return Plan("coverage", [("service_coverage", {"category": "park", "area": area, **timed})])
+    if reach:
+        return Plan("access", [("analyse_area", {"kind": "accessibility", "area": area, **timed})])
+    if re.search(r"(densit|built.?up|плотност|застро)", text):
+        return Plan("density", [("analyse_area", {"kind": "building_density", "area": area})])
+    if re.search(r"(land use|landuse|использован\w* (земл|террит)|функциональн|зонирован)", text):
+        return Plan("land_use", [("analyse_area", {"kind": "land_use", "area": area})])
+    if re.search(r"(cluster|concentrat|distribut|spread|сосредоточ|распредел|размещ|скоплен)", text) and category:
+        return Plan("distribution", [("distribution", {"category": category, "area": area})])
+    if re.search(r"(data ?sets?|sources?|what data|licen|набор\w* данных|источник|какие данные|лиценз|актуальн)", text):
+        return Plan("datasets", [("list_datasets", {})])
+    if re.search(r"(green|зелен)", text):
+        return Plan("green", [("analyse_area", {"kind": "green_space", "area": area})])
+    if category:
+        return Plan("find", [("find_objects", {"category": category, "area": area})])
+    if re.search(r"(facilit|services|объект|услуг)", text):
+        return Plan("access", [("analyse_area", {"kind": "accessibility", "area": area, **timed})])
+    if re.search(r"(summar|overview|describe|tell me about|brief|report|обзор|опиши|расскажи|сводк|кратко|характеристик)", text) or named or (area == "selected" and len(text) < 40):
+        return Plan("overview", [("analyse_area", {"kind": "district_overview", "area": area, **timed})])
+    return Plan("unknown")

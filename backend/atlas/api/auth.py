@@ -1,0 +1,195 @@
+import uuid
+from datetime import UTC, datetime, timedelta
+from typing import Annotated, Literal
+from zoneinfo import available_timezones
+
+from fastapi import APIRouter, Request, Response
+from pydantic import AfterValidator, StringConstraints
+from sqlalchemy import delete, func, select
+from sqlalchemy.exc import IntegrityError
+
+from .. import ratelimit
+from ..access import COOKIE, DB, CurrentUser, client_ip, permissions_of
+from ..config import settings
+from ..errors import AtlasError, not_found
+from ..models import AuditLog, Invitation, Membership, Notification, Organization, User, UserSession
+from ..security import hash_password, new_token, token_hash, verify_password
+from .common import Body, Email, Name, iso
+
+router = APIRouter(tags=["account"])
+COMMON = {"password", "qwerty", "123456", "letmein", "welcome", "administrator", "iloveyou", "йцукен", "пароль"}
+
+
+def _strong(v: str) -> str:
+    low = v.lower()
+    if len(set(v)) < 5 or any(low.startswith(c) and len(low) < len(c) + 6 for c in COMMON):
+        raise ValueError("this password is too easy to guess")
+    return v
+
+
+Password = Annotated[str, StringConstraints(min_length=10, max_length=200), AfterValidator(_strong)]
+
+
+class Register(Body):
+    email: Email
+    name: Name
+    password: Password
+    locale: Literal["en", "ru"] = "en"
+    invitation: str | None = None
+
+
+class Login(Body):
+    email: Email
+    password: Annotated[str, StringConstraints(max_length=200)]
+
+
+class Profile(Body):
+    name: Name | None = None
+    locale: Literal["en", "ru"] | None = None
+    units: Literal["metric", "imperial"] | None = None
+    timezone: str | None = None
+
+
+class PasswordChange(Body):
+    current: Annotated[str, StringConstraints(max_length=200)]
+    new: Password
+
+
+def _start_session(db: DB, request: Request, response: Response, user: User) -> None:
+    token = new_token()
+    days = settings().session_days
+    db.add(UserSession(user_id=user.id, token_hash=token_hash(token), user_agent=(request.headers.get("user-agent") or "")[:300], expires_at=datetime.now(UTC) + timedelta(days=days)))
+    response.set_cookie(COOKIE, token, max_age=days * 86400, httponly=True, samesite="lax", secure=settings().cookie_secure, path="/")
+
+
+def _me(db: DB, user: User) -> dict:
+    rows = db.execute(select(Organization, Membership.role).join(Membership).where(Membership.user_id == user.id).order_by(Organization.name)).all()
+    return {
+        "user": {"id": str(user.id), "email": user.email, "name": user.name, "locale": user.locale, "units": user.units, "timezone": user.timezone},
+        "organizations": [{"id": str(o.id), "name": o.name, "role": r, "permissions": permissions_of(r), "default_locale": o.default_locale} for o, r in rows],
+        "unread": db.scalar(select(func.count()).select_from(Notification).where(Notification.user_id == user.id, Notification.read_at.is_(None))),
+    }
+
+
+def _invitation(db: DB, token: str, lock: bool = False) -> Invitation:
+    q = select(Invitation).where(Invitation.token_hash == token_hash(token[:200]), Invitation.accepted_at.is_(None), Invitation.expires_at > datetime.now(UTC))
+    found = db.scalar(q.with_for_update() if lock else q)
+    if not found:
+        raise not_found("Invitation")
+    return found
+
+
+def _accept(db: DB, user: User, token: str) -> Organization:
+    inv = _invitation(db, token, lock=True)
+    if inv.email != user.email:
+        raise AtlasError("invitation_other_email", "This invitation was made for another email address", 403)
+    if not db.scalar(select(Membership.id).where(Membership.org_id == inv.org_id, Membership.user_id == user.id)):
+        db.add(Membership(org_id=inv.org_id, user_id=user.id, role=inv.role))
+    inv.accepted_at = datetime.now(UTC)
+    db.add(AuditLog(org_id=inv.org_id, user_id=user.id, action="member.joined", subject_type="user", subject_id=str(user.id), data={"name": user.name, "role": inv.role}))
+    return db.get(Organization, inv.org_id)
+
+
+@router.post("/auth/register", status_code=201)
+def register(body: Register, request: Request, response: Response, db: DB):
+    ratelimit.hit("register", client_ip(request))
+    if body.invitation:
+        _invitation(db, body.invitation)
+    elif not settings().allow_registration:
+        raise AtlasError("registration_closed", "Registration is open by invitation only", 403)
+    if body.password.lower() in (body.email, body.email.split("@")[0]):
+        raise AtlasError("password_is_email", "The password must differ from the email address", 422)
+    user = User(email=body.email, name=body.name, password_hash=hash_password(body.password), locale=body.locale)
+    db.add(user)
+    try:
+        db.flush()
+    except IntegrityError:
+        raise AtlasError("email_taken", "An account with this email already exists", 409) from None
+    if body.invitation:
+        _accept(db, user, body.invitation)
+    _start_session(db, request, response, user)
+    db.flush()
+    return _me(db, user)
+
+
+@router.post("/auth/login")
+def login(body: Login, request: Request, response: Response, db: DB):
+    ratelimit.hit("login_ip", client_ip(request))
+    ratelimit.hit("login", body.email)
+    user = db.scalar(select(User).where(User.email == body.email))
+    if not verify_password(body.password, user.password_hash if user else None):
+        raise AtlasError("bad_credentials", "The email or the password is wrong", 401)
+    _start_session(db, request, response, user)
+    return _me(db, user)
+
+
+@router.post("/auth/logout", status_code=204)
+def logout(request: Request, response: Response, db: DB):
+    if token := request.cookies.get(COOKIE):
+        db.execute(delete(UserSession).where(UserSession.token_hash == token_hash(token)))
+    response.delete_cookie(COOKIE, path="/", httponly=True, samesite="lax", secure=settings().cookie_secure)
+
+
+@router.get("/auth/me")
+def me(db: DB, user: CurrentUser):
+    return _me(db, user)
+
+
+@router.patch("/auth/me")
+def update_me(body: Profile, db: DB, user: CurrentUser):
+    if body.timezone and body.timezone not in available_timezones():
+        raise AtlasError("timezone_unknown", "Unknown time zone", 422)
+    for k, v in body.model_dump(exclude_unset=True, exclude_none=True).items():
+        setattr(user, k, v)
+    db.flush()
+    return _me(db, user)
+
+
+@router.post("/auth/password", status_code=204)
+def change_password(body: PasswordChange, request: Request, db: DB, user: CurrentUser):
+    ratelimit.hit("password", str(user.id))
+    if not verify_password(body.current, user.password_hash):
+        raise AtlasError("bad_credentials", "The current password is wrong", 403)
+    user.password_hash = hash_password(body.new)
+    db.execute(delete(UserSession).where(UserSession.user_id == user.id, UserSession.token_hash != token_hash(request.cookies[COOKIE])))
+
+
+@router.get("/auth/sessions")
+def sessions(request: Request, db: DB, user: CurrentUser):
+    current = token_hash(request.cookies[COOKIE])
+    rows = db.scalars(select(UserSession).where(UserSession.user_id == user.id, UserSession.expires_at > datetime.now(UTC)).order_by(UserSession.created_at.desc()))
+    return {"items": [{"id": str(s.id), "user_agent": s.user_agent, "created_at": iso(s.created_at), "current": s.token_hash == current} for s in rows]}
+
+
+@router.delete("/auth/sessions/{session_id}", status_code=204)
+def end_session(session_id: uuid.UUID, db: DB, user: CurrentUser):
+    if not db.execute(delete(UserSession).where(UserSession.id == session_id, UserSession.user_id == user.id)).rowcount:
+        raise not_found("Session")
+
+
+@router.get("/invitations/{token}")
+def show_invitation(token: str, request: Request, db: DB):
+    ratelimit.hit("login_ip", client_ip(request))
+    inv = _invitation(db, token)
+    return {"organization": db.get(Organization, inv.org_id).name, "email": inv.email, "role": inv.role, "has_account": bool(db.scalar(select(User.id).where(User.email == inv.email)))}
+
+
+@router.post("/invitations/{token}/accept")
+def accept_invitation(token: str, db: DB, user: CurrentUser):
+    _accept(db, user, token)
+    db.flush()
+    return _me(db, user)
+
+
+@router.get("/notifications")
+def notifications(db: DB, user: CurrentUser):
+    # Only from organizations the person still belongs to.
+    rows = db.scalars(select(Notification).join(Membership, (Membership.org_id == Notification.org_id) & (Membership.user_id == user.id))
+                      .where(Notification.user_id == user.id).order_by(Notification.created_at.desc()).limit(50))
+    return {"items": [{"id": str(n.id), "code": n.code, "data": n.data, "workspace_id": str(n.workspace_id) if n.workspace_id else None, "read": n.read_at is not None, "created_at": iso(n.created_at)} for n in rows]}
+
+
+@router.post("/notifications/read", status_code=204)
+def read_notifications(db: DB, user: CurrentUser):
+    for n in db.scalars(select(Notification).where(Notification.user_id == user.id, Notification.read_at.is_(None))):
+        n.read_at = datetime.now(UTC)

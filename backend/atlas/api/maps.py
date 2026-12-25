@@ -1,0 +1,330 @@
+"""Map workspace: layers, vector tiles, objects, saved views."""
+import json
+import math
+import uuid
+from typing import Annotated, Literal
+
+import shapely
+from fastapi import APIRouter, Response
+from geoalchemy2.shape import from_shape, to_shape
+from pydantic import Field, field_validator
+from sqlalchemy import delete, func, or_, select, text
+
+from ..access import WS, Ctx
+from ..analytics.core import check_geometry
+from ..errors import AtlasError, not_found
+from ..geo import crs
+from ..geo.effective import resolve_area
+from ..geo.ingest import GROUPS, add_layers
+from ..models import CATEGORIES, AnalysisRun, Dataset, DatasetVersion, Feature, Layer, MapView, Scenario, ScenarioVersion, User
+from .common import Body, Limit, Name, Offset, Text, Title, iso, page
+
+router = APIRouter(prefix="/workspaces/{workspace_id}", tags=["map"])
+Color = Annotated[str, Field(pattern=r"^#[0-9a-fA-F]{6}$")]
+Category = Literal[CATEGORIES]
+
+
+class Style(Body):
+    color: Color | None = None
+    outline: Color | None = None
+    width: Annotated[float, Field(ge=0.2, le=12)] | None = None
+    radius: Annotated[float, Field(ge=1, le=24)] | None = None
+    extrude: bool | None = None  # buildings with known storeys are drawn in 3D
+    label: bool | None = None
+
+
+class LayerFilter(Body):
+    """Shown objects: those whose type is in the list and whose name contains the text."""
+    kinds: Annotated[list[Annotated[str, Field(max_length=80)]], Field(max_length=50)] = []
+    name: Annotated[str, Field(max_length=100)] = ""
+
+
+class LayerPatch(Body):
+    name: Title | None = None
+    description: Text | None = None
+    group: Literal["urban", "mobility", "environment", "custom"] | None = None
+    visible: bool | None = None
+    opacity: Annotated[float, Field(ge=0, le=1)] | None = None
+    style: Style | None = None
+    filter: LayerFilter | None = None
+
+
+class NewLayer(Body):
+    name: Title
+    dataset_id: uuid.UUID | None = None
+    category: Category | None = None
+    run_id: uuid.UUID | None = None
+
+
+class Order(Body):
+    ids: Annotated[list[uuid.UUID], Field(max_length=500)]
+
+
+class NewFeature(Body):
+    category: Category
+    name: Annotated[str, Field(max_length=300)] | None = None
+    kind: Annotated[str, Field(max_length=80)] | None = None
+    note: Annotated[str, Field(max_length=1000)] | None = None
+    geometry: dict
+
+    @field_validator("geometry")
+    @classmethod
+    def _geometry(cls, v):
+        return check_geometry(v, ("Point", "LineString", "Polygon", "MultiPolygon"))
+
+
+class ViewState(Body):
+    center: Annotated[list[float], Field(min_length=2, max_length=2)]
+    zoom: Annotated[float, Field(ge=0, le=24)]
+    bearing: Annotated[float, Field(ge=-360, le=360)] = 0
+    pitch: Annotated[float, Field(ge=0, le=85)] = 0
+    basemap: Annotated[str, Field(max_length=30)] = "atlas"
+    visible: Annotated[list[uuid.UUID], Field(max_length=500)] = []
+
+
+class NewView(Body):
+    name: Name
+    state: ViewState
+
+
+def show_layer(x: Layer, d: Dataset | None = None) -> dict:
+    style = dict(x.style or {})
+    return {"id": str(x.id), "name": x.name, "description": x.description, "group": x.group, "category": x.category, "filter": style.pop("filter", None), "style": style, "visible": x.visible, "opacity": x.opacity, "position": x.position,
+            "dataset_id": str(x.dataset_id) if x.dataset_id else None, "run_id": str(x.run_id) if x.run_id else None, "version_id": str(d.active_version_id) if d and d.active_version_id else None,
+            "source": {"dataset": d.name, "provider": d.provider, "attribution": d.attribution, "license": d.license, "synthetic": d.is_synthetic} if d else None}
+
+
+@router.get("/layers")
+def layers(ctx: WS()):
+    rows = ctx.db.execute(select(Layer, Dataset).outerjoin(Dataset, Dataset.id == Layer.dataset_id).where(Layer.workspace_id == ctx.workspace.id).order_by(Layer.position, Layer.name)).all()
+    pairs = [(d.active_version_id, x.category) for x, d in rows if d and d.active_version_id]
+    counts, kinds = {}, {}
+    if pairs:
+        for v, c, k, n in ctx.db.execute(select(Feature.version_id, Feature.category, Feature.kind, func.count()).where(Feature.version_id.in_({v for v, _ in pairs})).group_by(Feature.version_id, Feature.category, Feature.kind)):
+            counts[(v, c)] = counts.get((v, c), 0) + n
+            kinds.setdefault((v, c), []).append({"kind": k, "count": n})
+    out = []
+    for x, d in rows:
+        key = (d.active_version_id, x.category) if d else None
+        out.append({**show_layer(x, d), "count": counts.get(key, 0) if d else None, "kinds": sorted(kinds.get(key, []), key=lambda k: -k["count"])[:20]})
+    return {"items": out}
+
+
+@router.post("/layers", status_code=201)
+def new_layer(body: NewLayer, ctx: WS("map.edit")):
+    d = None
+    if (body.dataset_id is None) == (body.run_id is None):
+        raise AtlasError("layer_source", "A layer shows either a dataset or an analysis result", 422)
+    if body.dataset_id:
+        d = ctx.get(Dataset, body.dataset_id)
+        if not body.category:
+            raise AtlasError("layer_source", "Choose a category of the dataset", 422)
+    else:
+        run = ctx.get(AnalysisRun, body.run_id, "Analysis")
+        if not run.geo:
+            raise AtlasError("run_without_map", "This analysis has no map result", 422)
+    top = ctx.db.scalar(select(func.max(Layer.position)).where(Layer.workspace_id == ctx.workspace.id)) or 0
+    x = Layer(workspace_id=ctx.workspace.id, name=body.name, dataset_id=body.dataset_id, run_id=body.run_id, category=body.category, group="custom" if body.run_id else GROUPS.get(body.category, "custom"), position=top + 1)
+    ctx.db.add(x)
+    ctx.db.flush()
+    ctx.audit("layer.created", x, name=x.name)
+    return show_layer(x, d)
+
+
+@router.put("/layers/order", status_code=204)
+def order(body: Order, ctx: WS("map.edit")):
+    """Ids from the bottom layer to the top one."""
+    found = {x.id: x for x in ctx.db.scalars(select(Layer).where(Layer.workspace_id == ctx.workspace.id))}
+    if set(body.ids) != set(found):
+        raise AtlasError("order_incomplete", "The list must contain every layer of the workspace once", 409)
+    for i, layer_id in enumerate(body.ids):
+        found[layer_id].position = i
+
+
+@router.patch("/layers/{layer_id}")
+def update_layer(layer_id: uuid.UUID, body: LayerPatch, ctx: WS("map.edit")):
+    x = ctx.get(Layer, layer_id)
+    style = dict(x.style or {})
+    if body.style is not None:
+        style = {**body.style.model_dump(exclude_none=True), **({"filter": style["filter"]} if "filter" in style else {})}
+    if "filter" in body.model_fields_set:
+        style.pop("filter", None)
+        if body.filter and (body.filter.kinds or body.filter.name):
+            style["filter"] = body.filter.model_dump()
+    x.style = style
+    for k, v in body.model_dump(exclude_unset=True, exclude={"style", "filter"}).items():
+        if v is not None or k == "description":
+            setattr(x, k, v)
+    ctx.db.flush()
+    return show_layer(x, ctx.db.get(Dataset, x.dataset_id) if x.dataset_id else None)
+
+
+@router.delete("/layers/{layer_id}", status_code=204)
+def delete_layer(layer_id: uuid.UUID, ctx: WS("map.edit")):
+    x = ctx.get(Layer, layer_id)
+    ctx.audit("layer.deleted", x, name=x.name)
+    ctx.db.delete(x)
+
+
+# Small shapes that would cover less than a pixel are left out at low zoom. This affects only drawing, never calculations.
+TILE = text("""
+with t as (select ST_TileEnvelope(:z, :x, :y) env, ST_Transform(ST_TileEnvelope(:z, :x, :y, margin => 0.03), 4326) box),
+q as (select f.id::text as id, f.name, f.kind, case when f.category = 'building' and f.props->>'building:levels' ~ '^[0-9]{1,3}(\\.[0-9]+)?$' then (f.props->>'building:levels')::float end as levels,
+             ST_AsMVTGeom(ST_Transform(f.geom, 3857), t.env, 4096, 96, true) as geom
+        from features f, t
+       where f.version_id = :v and f.category = :c and f.geom && t.box
+         and (:px = 0 or ST_Dimension(f.geom) = 0 or greatest(ST_XMax(f.geom) - ST_XMin(f.geom), ST_YMax(f.geom) - ST_YMin(f.geom)) >= :px))
+select ST_AsMVT(q, 'data', 4096, 'geom') from q where geom is not null""")
+
+
+@router.get("/tiles/{version_id}/{category}/{z}/{x}/{y}", response_class=Response)
+def tile(version_id: uuid.UUID, category: Category, z: int, x: int, y: int, ctx: WS()):
+    if not (0 <= z <= 20 and 0 <= x < 2**z and 0 <= y < 2**z):
+        raise not_found("Tile")
+    if not ctx.db.scalar(select(DatasetVersion.id).join(Dataset, Dataset.id == DatasetVersion.dataset_id).where(DatasetVersion.id == version_id, Dataset.workspace_id == ctx.workspace.id)):
+        raise not_found("Tile")
+    pixel = 0 if z >= 14 else 360 / (512 * 2**z) * 1.2
+    data = ctx.db.execute(TILE, {"z": z, "x": x, "y": y, "v": version_id, "c": category, "px": pixel}).scalar()
+    return Response(bytes(data or b""), media_type="application/vnd.mapbox-vector-tile", headers={"Cache-Control": "private, max-age=300"})
+
+
+# ——— objects
+def measures(ctx: Ctx, geom) -> dict:
+    m = crs.transform(geom, 4326, ctx.workspace.metric_srid)
+    c = geom.representative_point()
+    out = {"lon": round(c.x, 6), "lat": round(c.y, 6)}
+    if m.area:
+        out |= {"area_m2": round(m.area, 1), "perimeter_m": round(m.length, 1)}
+    elif m.length:
+        out |= {"length_m": round(m.length, 1)}
+    return out
+
+
+@router.get("/features/search")
+def search(ctx: WS(), q: Annotated[str, Field(min_length=2, max_length=100)], limit: Limit = 20):
+    pattern = "%" + q.strip().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+    rows = ctx.db.execute(select(Feature.id, Feature.name, Feature.category, Feature.kind, Dataset.name, func.ST_AsGeoJSON(func.ST_PointOnSurface(Feature.geom), 6), func.ST_AsGeoJSON(func.ST_Envelope(Feature.geom), 6))
+                          .join(Dataset, Dataset.active_version_id == Feature.version_id).where(Dataset.workspace_id == ctx.workspace.id, or_(Feature.name.ilike(pattern), Feature.kind.ilike(pattern)))
+                          .order_by(func.lower(Feature.name) != q.strip().lower(), func.similarity(Feature.name, q).desc().nulls_last(), Feature.name, Feature.id).limit(limit)).all()
+    return {"items": [{"id": str(i), "name": n, "category": c, "kind": k, "dataset": d, "point": json.loads(p)["coordinates"], "bbox": list(shapely.from_geojson(b).bounds)} for i, n, c, k, d, p, b in rows]}
+
+
+@router.get("/features/{feature_id}")
+def read_feature(feature_id: uuid.UUID, ctx: WS()):
+    row = ctx.db.execute(select(Feature, DatasetVersion, Dataset).join(DatasetVersion, DatasetVersion.id == Feature.version_id).join(Dataset, Dataset.id == DatasetVersion.dataset_id)
+                         .where(Feature.id == feature_id, Dataset.workspace_id == ctx.workspace.id)).first()
+    if not row:
+        raise not_found("Object")
+    f, v, d = row
+    geom = to_shape(f.geom)
+    simple = geom if shapely.get_num_coordinates(geom) < 20000 else geom.simplify(0.00002)
+    author = ctx.db.get(User, f.created_by) if f.origin == "manual" and f.created_by else None
+    return {"id": str(f.id), "name": f.name, "category": f.category, "kind": f.kind, "source_ref": f.source_ref, "origin": f.origin, "props": f.props, "geometry_type": geom.geom_type, "measures": measures(ctx, geom),
+            "geometry": json.loads(shapely.to_geojson(simple)), "created_at": iso(f.created_at), "created_by": author.name if author else None,
+            "dataset": {"id": str(d.id), "name": d.name, "provider": d.provider, "source_url": d.source_url, "license": d.license, "attribution": d.attribution, "scale_note": d.scale_note, "limitations": d.limitations, "synthetic": d.is_synthetic},
+            "version": {"id": str(v.id), "number": v.number, "observed_on": v.observed_on.isoformat() if v.observed_on else None, "imported_at": iso(v.created_at), "current": v.id == d.active_version_id}}
+
+
+@router.post("/features", status_code=201)
+def add_feature(body: NewFeature, ctx: WS("data.edit")):
+    """An object drawn by hand. It goes to its own dataset, so drawn objects are never mixed with imported sources."""
+    geom = shapely.from_geojson(json.dumps(body.geometry))
+    if not geom.is_valid:
+        raise AtlasError("geometry_invalid", "The outline crosses itself", 422)
+    if not to_shape(ctx.workspace.extent).intersects(geom):
+        raise AtlasError("outside_workspace", "The object is outside the workspace", 422)
+    # The workspace row is locked so that two first objects do not create two datasets.
+    ctx.db.execute(text("select 1 from workspaces where id = :w for update"), {"w": ctx.workspace.id})
+    d = ctx.db.scalar(select(Dataset).where(Dataset.workspace_id == ctx.workspace.id, Dataset.origin == "manual"))
+    if not d:
+        ru = ctx.org.default_locale == "ru"
+        d = Dataset(org_id=ctx.org.id, workspace_id=ctx.workspace.id, name="Нарисовано вручную" if ru else "Drawn by hand", category="mixed", origin="manual", provider=ctx.org.name, created_by=ctx.user.id,
+                    description="Объекты, добавленные участниками на карте" if ru else "Objects added on the map by members")
+        ctx.db.add(d)
+        ctx.db.flush()
+        v = DatasetVersion(dataset_id=d.id, number=1, created_by=ctx.user.id)
+        ctx.db.add(v)
+        ctx.db.flush()
+        d.active_version_id = v.id
+    v = _next_version(ctx, d)
+    f = Feature(version_id=v.id, category=body.category, kind=body.kind, name=body.name, props={"note": body.note} if body.note else {}, origin="manual", geom=from_shape(geom, 4326), created_by=ctx.user.id)
+    ctx.db.add(f)
+    v.feature_count += 1
+    ctx.db.flush()
+    add_layers(ctx.db, ctx.workspace, d, [body.category])
+    ctx.audit("feature.created", f, name=f.name or body.category)
+    return read_feature(f.id, ctx)
+
+
+def _next_version(ctx: Ctx, d: Dataset) -> DatasetVersion:
+    """Start a new version before a change. Tiles, cached networks and saved scenarios refer to versions by id, so a version that was seen never changes.
+    The old one stays, with copies of its objects, only when a saved scenario is pinned to it."""
+    old = ctx.db.get(DatasetVersion, d.active_version_id)
+    fresh = DatasetVersion(dataset_id=d.id, number=old.number + 1, created_by=ctx.user.id, feature_count=old.feature_count, geometry_types=old.geometry_types, attributes=old.attributes)
+    ctx.db.add(fresh)
+    ctx.db.flush()
+    ctx.db.execute(text("update features set version_id = :new where version_id = :old"), {"new": fresh.id, "old": old.id})
+    d.active_version_id = fresh.id
+    ctx.db.flush()
+    if ctx.db.scalar(select(ScenarioVersion.id).join(Scenario, Scenario.id == ScenarioVersion.scenario_id).where(Scenario.workspace_id == ctx.workspace.id, ScenarioVersion.baseline[str(d.id)].astext == str(old.id)).limit(1)):
+        ctx.db.execute(text("""insert into features(id, version_id, category, kind, name, source_ref, props, origin, geom, created_at, created_by)
+            select gen_random_uuid(), :old, category, kind, name, source_ref, props, origin, geom, created_at, created_by from features where version_id = :new"""), {"new": fresh.id, "old": old.id})
+    else:
+        ctx.db.delete(old)
+        ctx.db.flush()
+    return fresh
+
+
+@router.delete("/features/{feature_id}", status_code=204)
+def remove_feature(feature_id: uuid.UUID, ctx: WS("data.edit")):
+    row = ctx.db.execute(select(Feature, DatasetVersion, Dataset).join(DatasetVersion, DatasetVersion.id == Feature.version_id).join(Dataset, Dataset.id == DatasetVersion.dataset_id)
+                         .where(Feature.id == feature_id, Dataset.workspace_id == ctx.workspace.id)).first()
+    if not row:
+        raise not_found("Object")
+    f, v, d = row
+    if f.origin != "manual":
+        raise AtlasError("imported_object", "Imported objects are not edited here. Propose the change in a scenario or import a new version.", 409)
+    ctx.audit("feature.deleted", f, name=f.name or f.category)
+    v = _next_version(ctx, d)
+    ctx.db.execute(delete(Feature).where(Feature.id == feature_id))
+    v.feature_count -= 1
+
+
+@router.get("/areas")
+def areas(ctx: WS()):
+    """Mapped districts that can be chosen as a study area."""
+    rows = ctx.db.execute(select(Feature.id, Feature.name, func.ST_AsGeoJSON(func.ST_Envelope(Feature.geom), 6)).join(Dataset, Dataset.active_version_id == Feature.version_id)
+                          .where(Dataset.workspace_id == ctx.workspace.id, Feature.category == "boundary", Feature.name.is_not(None)).order_by(Feature.name)).all()
+    out = []
+    for i, n, b in rows:
+        try:
+            m2 = resolve_area(ctx.db, ctx.workspace, {"type": "feature", "id": str(i)}).m2
+        except AtlasError:
+            continue  # lies outside the workspace
+        out.append({"id": str(i), "name": n, "bbox": list(shapely.from_geojson(b).bounds), "area_m2": round(m2)})
+    return {"items": out}
+
+
+# ——— saved views
+@router.get("/views")
+def views(ctx: WS(), limit: Limit = 100, offset: Offset = 0):
+    return page(ctx.db, select(MapView, User.name.label("author")).outerjoin(User, User.id == MapView.created_by).where(MapView.workspace_id == ctx.workspace.id).order_by(MapView.name), limit, offset,
+                lambda r: {"id": str(r[0].id), "name": r[0].name, "state": r[0].state, "created_by": r[1], "created_at": iso(r[0].created_at)})
+
+
+@router.post("/views", status_code=201)
+def new_view(body: NewView, ctx: WS("comment")):
+    if not all(math.isfinite(c) for c in body.state.center):
+        raise AtlasError("validation_error", "The map position is not valid", 422)
+    v = MapView(workspace_id=ctx.workspace.id, name=body.name, state=body.state.model_dump(mode="json"), created_by=ctx.user.id)
+    ctx.db.add(v)
+    ctx.db.flush()
+    return {"id": str(v.id), "name": v.name, "state": v.state, "created_by": ctx.user.name, "created_at": iso(v.created_at)}
+
+
+@router.delete("/views/{view_id}", status_code=204)
+def delete_view(view_id: uuid.UUID, ctx: WS("comment")):
+    v = ctx.get(MapView, view_id)
+    if v.created_by != ctx.user.id:
+        ctx.need("map.edit")
+    ctx.db.delete(v)

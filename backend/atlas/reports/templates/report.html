@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="{{ lang }}">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:">
+<title>{{ title }}</title>
+<style>
+:root { --ink:#131416; --muted:#5d5f60; --rule:#e8eaec; --accent:#1b6c80 }
+* { box-sizing:border-box }
+body { margin:0; font:15px/1.55 "IBM Plex Sans",Inter,system-ui,sans-serif; color:var(--ink); background:#fff }
+main { max-width:920px; margin:0 auto; padding:40px 24px 64px }
+h1 { font-size:30px; line-height:1.2; margin:0 0 8px; font-weight:600; text-wrap:balance }
+h2 { font-size:21px; margin:44px 0 4px; font-weight:600 }
+h3 { font-size:15px; margin:24px 0 8px; font-weight:600 }
+.meta, .question, .small { color:var(--muted) } .small { font-size:13px }
+.summary { margin:28px 0 0; padding:0; list-style:none } .summary li { padding:9px 0; border-top:1px solid var(--rule); font-size:17px; line-height:1.45 }
+.note { background:#fffbeb; color:#92400e; padding:10px 14px; border-radius:6px; margin:20px 0 0 }
+.scroll { overflow-x:auto }
+table { width:100%; border-collapse:collapse; font-variant-numeric:tabular-nums } th { text-align:left; font-weight:500; color:var(--muted); font-size:13px }
+th, td { padding:7px 14px 7px 0; border-bottom:1px solid var(--rule); vertical-align:top } .n { text-align:right; white-space:nowrap }
+svg { width:100%; height:auto; display:block; border:1px solid var(--rule); border-radius:6px; margin-top:16px }
+.legend { display:flex; flex-wrap:wrap; gap:6px 18px; font-size:13px; margin-top:10px } .legend i { display:inline-block; width:13px; height:13px; border-radius:2px; margin-right:6px; vertical-align:-2px; border:1px solid #0001 }
+@media print { h2 { break-after:avoid } table, svg { break-inside:avoid } }
+</style>
+</head>
+<body><main>
+<h1>{{ title }}</h1>
+<p class="meta">{{ workspace }}. {{ w.area }}: {{ area }}, {{ area_size }}. {{ w.generated }}: {{ generated }}</p>
+{% if scenario %}<p class="note"><b>{{ w.scenario }}: {{ scenario.name }}, {{ w.version }} {{ scenario.version }}.</b> {{ w.hypothetical }}</p>{% endif %}
+<ul class="summary">{% for s in summary %}<li>{{ s }}</li>{% endfor %}</ul>
+{% for s in sections %}
+<section>
+<h2>{{ s.title }}</h2><p class="question" style="margin:0">{{ s.question }}</p>
+{% if s.map %}{{ s.map.svg | safe }}
+<div class="legend"><span class="small">{{ s.map.title }}</span>{% for c, l in s.map.legend %}<span><i style="background:{{ c }}"></i>{{ l }}</span>{% endfor %}</div>{% endif %}
+<h3>{{ w.indicator }}</h3>
+<table>{% for m in s.metrics %}<tr><td>{{ m.label }}{% if m.kind %} <span class="small">({{ m.kind }})</span>{% endif %}</td><td class="n">{{ m.value }}</td></tr>{% endfor %}</table>
+{% for t in s.tables %}
+<h3>{{ t.title }}</h3>
+<div class="scroll"><table><tr>{% for c in t.columns %}<th{% if c.number %} class="n"{% endif %}>{{ c.label }}</th>{% endfor %}</tr>
+{% for r in t.rows %}<tr>{% for v in r %}<td{% if t.columns[loop.index0].number %} class="n"{% endif %}>{{ v }}</td>{% endfor %}</tr>{% endfor %}</table></div>
+{% endfor %}
+<h3>{{ w.method }}</h3>
+<p style="margin:0">{{ s.method }} <span class="small">({{ w.version }} {{ s.method_version }})</span></p>
+{% if s.assumptions %}<p class="small">{{ w.assumptions }}: {{ s.assumptions | join("; ") }}.</p>{% endif %}
+{% if s.completeness %}<p class="small">{{ w.completeness }}: {{ s.completeness | join("; ") }}.</p>{% endif %}
+</section>
+{% endfor %}
+<h2>{{ w.limitations }}</h2>
+<ul>{% for l in limitations %}<li>{{ l }}</li>{% endfor %}{% for l in skipped %}<li>{{ w.skipped }}: {{ l }}</li>{% endfor %}</ul>
+<h2>{{ w.sources }}</h2>
+<div class="scroll"><table><tr><th>{{ w.dataset }}</th><th>{{ w.provider }}</th><th>{{ w.date }}</th><th>{{ w.license }}</th><th class="n">{{ w.objects }}</th></tr>
+{% for s in sources %}<tr><td>{{ s.name }}, {{ w.version }} {{ s.version }}{% if s.synthetic %} ({{ w.synthetic }}){% endif %}</td><td>{% if s.url %}<a href="{{ s.url }}" rel="noopener noreferrer">{{ s.provider }}</a>{% else %}{{ s.provider }}{% endif %}</td><td>{{ s.date }}</td><td>{{ s.license }}</td><td class="n">{{ s.objects }}</td></tr>{% endfor %}</table></div>
+<p class="small">{{ w.made_with }}</p>
+</main></body></html>

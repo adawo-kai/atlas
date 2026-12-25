@@ -1,0 +1,327 @@
+"""The HTTP interface: sign-in, roles, isolation between organizations, files, scenarios, reports, comments."""
+import json
+import uuid
+
+import pytest
+import shapely
+from conftest import AREA, Person, Team, finish, ll, new_client, square
+from sqlalchemy import text
+
+from atlas.db import new_session
+
+POINT = {"type": "Point", "coordinates": [74.5735, 42.8665]}
+
+
+def collection(*names, geometry=None, **props):
+    return json.dumps({"type": "FeatureCollection", "features": [{"type": "Feature", "id": n, "properties": {"name": n, **props}, "geometry": geometry or POINT} for n in names]}).encode()
+
+
+def upload(team, content=None, name="places.geojson", dataset=None, expect=202, **form):
+    """Send a file; returns the answer with the job inside."""
+    path = f"/datasets/{dataset}/versions" if dataset else "/datasets/import"
+    data = {"observed_on": "2026-03-01", **({} if dataset else {"name": "Places", "license": "CC0", "provider": "City"}), **form}
+    return team.owner.call("POST", team.base + path, expect, files={"file": (name, content or collection("a", "b"), "application/octet-stream")}, data=data)
+
+
+def find(team, q):
+    return team.owner.get(f"{team.base}/features/search", params={"q": q})["items"]
+
+
+# ——— sign-in
+def test_registration_sign_in_and_sign_out():
+    p = Person()
+    assert p.get("/auth/me")["user"]["email"] == p.email
+    cookie = next(c for c in p.http.cookies.jar if c.name == "atlas_session")
+    assert cookie.has_nonstandard_attr("HttpOnly") and cookie.get_nonstandard_attr("SameSite").lower() == "lax"
+    token = p.http.cookies["atlas_session"]
+    p.post("/auth/logout", {}, 204)
+    p.http.cookies.set("atlas_session", token)
+    p.get("/auth/me", 401)  # the server forgot the session, a copied cookie does not work
+    p.http.cookies.clear()
+    p.post("/auth/login", {"email": p.email, "password": "wrong-password"}, 401)
+    p.post("/auth/login", {"email": p.email.upper(), "password": p.password}, 200)
+    p.get("/auth/me")
+
+
+def test_sign_in_does_not_reveal_who_is_registered():
+    p, http = Person(), new_client()
+    a = http.post("/api/v1/auth/login", json={"email": p.email, "password": "wrong-password"})
+    b = http.post("/api/v1/auth/login", json={"email": "nobody-" + p.email, "password": "wrong-password"})
+    assert (a.status_code, a.json()) == (b.status_code, b.json())
+
+
+def test_password_guessing_is_slowed_down():
+    p, http = Person(), new_client()
+    codes = [http.post("/api/v1/auth/login", json={"email": p.email, "password": "wrong-password"}).status_code for _ in range(25)]
+    assert codes[0] == 401 and codes[-1] == 429
+
+
+def test_password_and_session_are_not_stored_as_text():
+    p = Person()
+    with new_session() as s:
+        dump = str(s.execute(text("select u.password_hash, x.* from users u join user_sessions x on x.user_id = u.id where u.email = :e"), {"e": p.email}).all())
+    assert p.password not in dump and p.http.cookies["atlas_session"] not in dump and "$argon2id$" in dump
+
+
+@pytest.mark.parametrize(("headers", "status"), [({}, 403), ({"X-Atlas-Request": "1", "Sec-Fetch-Site": "cross-site"}, 403), ({"X-Atlas-Request": "1", "Origin": "https://evil.example"}, 403), ({"X-Atlas-Request": "1", "Origin": "http://testserver"}, 401)])
+def test_requests_of_other_sites_are_refused(headers, status):
+    http = new_client()
+    del http.headers["X-Atlas-Request"]
+    assert http.post("/api/v1/auth/login", json={"email": "a@example.test", "password": "wrong-password"}, headers=headers).status_code == status
+
+
+def test_security_headers_and_error_shape():
+    r = new_client().get("/api/v1/auth/me")
+    assert r.status_code == 401 and set(r.json()["error"]) == {"code", "message", "details"}
+    assert r.headers["x-content-type-options"] == "nosniff" and r.headers["x-frame-options"] == "DENY" and "access-control-allow-origin" not in r.headers
+
+
+def test_big_and_broken_bodies():
+    p = Person()
+    assert p.http.post("/api/v1/organizations", content=b"x" * (5 << 20), headers={"content-type": "application/json"}).status_code == 413
+    assert p.http.post("/api/v1/organizations", content=(b"x" * (1 << 20) for _ in range(6)), headers={"content-type": "application/json"}).status_code == 413
+    assert p.http.post("/api/v1/organizations", content=b"{", headers={"content-type": "application/json"}).status_code == 422
+    assert p.post("/organizations", {"name": "A b", "surprise": 1}, 422)["error"]["code"] == "validation_error"
+
+
+# ——— isolation
+def test_another_organization_sees_nothing(team):
+    """Every address with an id of the first organization, called by a member of another one."""
+    other = Team()
+    run = team.analyse("green_space")
+    sc = team.owner.post(f"{team.base}/scenarios", {"name": "Plan"})
+    ds = team.owner.get(f"{team.base}/datasets")["items"][0]
+    f = find(team, "Old park")[0]
+    spy = other.owner
+    for path in ("", "/overview", "/datasets", f"/datasets/{ds['id']}", "/analyses", f"/analyses/{run['id']}", "/scenarios", f"/scenarios/{sc['id']}", "/reports", "/comments", "/jobs", "/activity", "/layers", "/features/search?q=park", "/areas", f"/features/{f['id']}", "/ai/conversations", "/ai/missions"):
+        assert spy.get(team.base + path, 404)["error"]["code"] == "not_found", path
+    spy.get(f"/organizations/{team.org}", 404)
+    # Own workspace in the address, someone else's object in the path or in the body.
+    for path in (f"/datasets/{ds['id']}", f"/analyses/{run['id']}", f"/scenarios/{sc['id']}", f"/features/{f['id']}"):
+        spy.get(other.base + path, 404)
+    v = sc["versions"][0]["id"]
+    spy.post(f"{other.base}/analyses", {"kind": "scenario_comparison", "scenario_version_id": v}, 404)
+    spy.post(f"{other.base}/analyses", {"kind": "green_space", "params": {"area": {"type": "feature", "id": f["id"]}}}, 404)
+    spy.post(f"{other.base}/comments", {"subject_type": "scenario", "subject_id": sc["id"], "body": "hi"}, 404)
+    mine = spy.post(f"{other.base}/scenarios", {"name": "Mine"})
+    spy.post(f"{other.base}/scenarios/{mine['id']}/changes", {"op": "remove", "target_id": f["id"]}, 404)
+    spy.post(f"{other.base}/scenarios/{mine['id']}/restore/{v}", {}, 404)
+    v1 = ds["active_version_id"]
+    spy.get(f"{other.base}/tiles/{v1}/building/14/11585/6000", 404)
+    upload(other, dataset=ds["id"], expect=404)
+
+
+@pytest.mark.parametrize(("role", "allowed"), [
+    ("viewer", set()), ("analyst", {"analysis", "ai"}), ("editor", {"analysis", "ai", "import", "scenario"}), ("planner", {"analysis", "ai", "import", "scenario"}), ("admin", {"import", "analysis", "scenario", "ai", "invite", "delete"})])
+def test_roles(team, role, allowed):
+    p = team.join(role)
+    p.get(f"{team.base}/overview")
+    calls = {
+        "import": lambda: p.http.post(f"/api/v1{team.base}/datasets/import", files={"file": ("a.geojson", collection(uuid.uuid4().hex))}, data={"name": "x", "license": "CC0"}),
+        "analysis": lambda: p.http.post(f"/api/v1{team.base}/analyses", json={"kind": "green_space"}),
+        "scenario": lambda: p.http.post(f"/api/v1{team.base}/scenarios", json={"name": "S"}),
+        "ai": lambda: p.http.post(f"/api/v1{team.base}/ai/ask", json={"text": "What data is there?"}),
+        "invite": lambda: p.http.post(f"/api/v1/organizations/{team.org}/invitations", json={"email": f"{uuid.uuid4().hex}@example.test", "role": "viewer"}),
+        "delete": lambda: p.http.post(f"/api/v1{team.base}/delete", json={"name": "Grid city"}),
+    }
+    for name, call in calls.items():
+        status = call().status_code
+        assert (status < 300) if name in allowed else status == 403, (role, name, status)
+
+
+def test_admin_cannot_make_an_owner(team):
+    admin = team.join("admin")
+    admin.post(f"/organizations/{team.org}/invitations", {"email": "x@example.test", "role": "owner"}, 422)
+
+
+def test_removed_member_loses_access_at_once(team):
+    p = team.join("analyst")
+    member = next(m for m in team.owner.get(f"/organizations/{team.org}/members")["items"] if m["email"] == p.email)
+    team.owner.call("DELETE", f"/organizations/{team.org}/members/{member['user_id']}", 204)
+    p.get(f"{team.base}/overview", 404)
+
+
+def test_last_owner_stays(team):
+    me = team.owner.get("/auth/me")["user"]["id"]
+    team.owner.call("DELETE", f"/organizations/{team.org}/members/{me}", 409)
+
+
+def test_invitation_works_once_and_only_for_its_address(team):
+    inv = team.owner.post(f"/organizations/{team.org}/invitations", {"email": "right@example.test", "role": "viewer"})
+    r = new_client().post("/api/v1/auth/register", json={"email": f"wrong-{uuid.uuid4().hex}@example.test", "name": "W", "password": uuid.uuid4().hex, "invitation": inv["token"]})
+    assert r.status_code >= 400
+
+
+# ——— data
+def test_import_explains_what_was_left_out(team):
+    body = json.loads(collection("ok", "same"))
+    body["features"].append({"type": "Feature", "properties": {}, "geometry": None})
+    sent = upload(team, json.dumps(body).encode(), category="custom")
+    assert finish(sent["job"]["id"]) == "succeeded"
+    ds = team.owner.get(f"{team.base}/datasets/{sent['dataset_id']}")
+    assert ds["license"] == "CC0" and ds["provider"] == "City"
+    v = ds["versions"][0]
+    assert (v["feature_count"], v["rejected_count"], v["observed_on"]) == (2, 1, "2026-03-01") and len(v["file_sha256"]) == 64
+    assert team.owner.get(f"{team.base}/jobs/{sent['job']['id']}/errors")["items"][0]["code"] == "geometry_missing"
+    assert len(find(team, "same")) == 1
+
+
+def test_new_version_and_the_same_file_twice(team):
+    first, second = collection("a"), collection("a", "b")
+    sent = upload(team, first)
+    finish(sent["job"]["id"])
+    again = upload(team, second, dataset=sent["dataset_id"], observed_on="2026-05-01")
+    finish(again["job"]["id"])
+    ds = team.owner.get(f"{team.base}/datasets/{sent['dataset_id']}")
+    assert [v["number"] for v in ds["versions"]] == [2, 1] and ds["versions"][0]["active"]
+    assert upload(team, second, dataset=sent["dataset_id"], expect=409)["error"]["code"] == "same_file"
+    team.owner.post(f"{team.base}/datasets/{sent['dataset_id']}/activate", {"version_id": ds["versions"][1]["id"]}, 200)
+    assert team.owner.get(f"{team.base}/datasets/{sent['dataset_id']}")["versions"][1]["active"]
+
+
+def test_broken_file_fails_and_changes_nothing(team):
+    sent = upload(team, b"{broken")
+    assert finish(sent["job"]["id"]) == "failed"
+    shown = team.owner.get(f"{team.base}/jobs/{sent['job']['id']}")
+    assert shown["error_code"] == "json_invalid" and shown["can_retry"] and "Traceback" not in json.dumps(shown)
+    assert team.owner.get(f"{team.base}/datasets/{sent['dataset_id']}")["active_version_id"] is None
+
+
+def test_file_name_is_only_a_label(team):
+    sent = upload(team, name="../../../evil<script>.geojson")
+    assert "/" not in sent["job"]["file_name"] and finish(sent["job"]["id"]) == "succeeded"
+
+
+def test_sql_in_text_is_text(team):
+    assert find(team, "x'); drop table features; --") == []
+    assert find(team, "%%%") == []
+    assert len(find(team, "Old park")) == 1
+
+
+def test_drawn_object(team):
+    p = team.owner
+    shape = shapely.geometry.mapping(ll(square(200, 200, 100)))
+    a = p.post(f"{team.base}/features", {"category": "park", "name": "Pocket park", "geometry": shape})
+    p.post(f"{team.base}/features", {"category": "park", "name": "Second", "geometry": shape})
+    found = find(team, "Pocket park")
+    assert len(found) == 1 and p.get(f"{team.base}/features/{found[0]['id']}")["origin"] == "manual"
+    assert p.get(f"{team.base}/features/{found[0]['id']}")["measures"]["area_m2"] == pytest.approx(10_000, rel=1e-3)
+    p.call("DELETE", f"{team.base}/features/{found[0]['id']}", 204)
+    assert not find(team, "Pocket park") and len(find(team, "Second")) == 1 and a
+    p.call("DELETE", f"{team.base}/features/{find(team, 'Old park')[0]['id']}", 409)  # imported objects are not edited
+
+
+def test_map_tiles(team):
+    vid = team.owner.get(f"{team.base}/datasets")["items"][0]["active_version_id"]
+    import math
+    lon, lat = shapely.get_coordinates(ll(shapely.Point(500, 500)))[0]
+    z = 14
+    x, y = int((lon + 180) / 360 * 2**z), int((1 - math.asinh(math.tan(math.radians(lat))) / math.pi) / 2 * 2**z)
+    r = team.owner.http.get(f"/api/v1{team.base}/tiles/{vid}/building/{z}/{x}/{y}")
+    assert r.status_code == 200 and len(r.content) > 200 and "mapbox-vector-tile" in r.headers["content-type"]
+    assert team.owner.http.get(f"/api/v1{team.base}/tiles/{vid}/building/{z}/-1/0").status_code in (404, 422)
+
+
+# ——— scenario from the first change to the comparison
+def geo(x, y, size):
+    return shapely.geometry.mapping(ll(square(x, y, size)))
+
+
+def test_scenario_lab(team):
+    p, base = team.owner, f"{team.base}/scenarios"
+    s = p.post(base, {"name": "New park"})
+    assert p.post(f"{base}/{s['id']}/save", {}, 409)["error"]["code"] == "scenario_empty"
+    c = p.post(f"{base}/{s['id']}/changes", {"op": "add", "category": "park", "name": "North park", "geometry": geo(800, 800, 100)})
+    assert {"code": "covers_buildings", "count": 1} in c["change"]["warnings"]
+    assert c["change"]["measures"]["area_m2"] == pytest.approx(10_000, rel=1e-3)
+    house = find(team, "B8-8")[0]
+    p.post(f"{base}/{s['id']}/changes", {"op": "remove", "target_id": house["id"]})
+    assert p.post(f"{base}/{s['id']}/changes", {"op": "remove", "target_id": house["id"]}, 409)["error"]["code"] == "already_changed"
+    saved = p.post(f"{base}/{s['id']}/save", {"note": "first"}, 200)
+    v1 = saved["versions"][0]
+    assert v1["draft"] is False and v1["changes"] == 2 and saved["current"]["before"]["features"][0]["properties"]["name"] == "B8-8"
+    # A change after saving opens a new draft, the saved version stays as it was.
+    p.call("PATCH", f"{base}/{s['id']}/changes/{c['change']['id']}", json={"name": "Renamed"})
+    now = p.get(f"{base}/{s['id']}")
+    assert [v["number"] for v in now["versions"]] == [2, 1] and now["versions"][0]["draft"]
+    old = p.get(f"{base}/{s['id']}/versions/{v1['id']}")
+    assert {x["name"] for x in old["changes"]} == {"North park", "B8-8"}
+    run = team.analyse("scenario_comparison", {"minutes": 5}, v1["id"])
+    rows = {r[0]["key"]: r for r in run["result"]["tables"][0]["rows"]}
+    assert run["status"] == "succeeded" and rows["building_count"][3] == -1 and rows["park_count"][3] == 1
+    assert run["scenario"]["name"] == "New park" and any(x["code"] == "hypothetical" for x in run["result"]["limitations"])
+    copy = p.post(f"{base}/{s['id']}/duplicate", {"name": "Copy"})
+    assert copy["versions"][0]["changes"] == 2
+    p.post(f"{base}/{s['id']}/restore/{v1['id']}", {}, 200)
+    p.call("DELETE", f"{base}/{s['id']}", 204)
+    p.get(f"{base}/{s['id']}", 404)
+    p.get(f"{base}/{copy['id']}")
+
+
+@pytest.mark.parametrize(("change", "status"), [
+    ({"op": "add", "category": "park", "geometry": {"type": "Point", "coordinates": [74.575, 42.868]}}, 422), ({"op": "add", "category": "park", "geometry": {"type": "Polygon", "coordinates": [[[0, 0], [1, 0], [1, 1], [0, 0]]]}}, 422),
+    ({"op": "add", "category": "spaceport", "geometry": POINT}, 422), ({"op": "remove"}, 422), ({"op": "remove", "target_id": str(uuid.uuid4())}, 404), ({"op": "add", "category": "building", "props": {"levels": -4}, "geometry": POINT}, 422)])
+def test_wrong_changes_are_refused(team, change, status):
+    s = team.owner.post(f"{team.base}/scenarios", {"name": "S"})
+    team.owner.post(f"{team.base}/scenarios/{s['id']}/changes", change, status)
+
+
+# ——— copilot, reports, comments, activity
+def test_ask_report_and_history(team):
+    p = team.owner
+    a = p.post(f"{team.base}/ai/ask", {"text": "Which buildings are far from parks?"})
+    assert a["message"]["evidence"]["runs"]
+    colleague = team.join("analyst")
+    colleague.get(f"{team.base}/ai/conversations/{a['conversation']['id']}", 404)  # conversations are personal
+    r = p.post(f"{team.base}/reports", {"kind": "green_space", "locale": "ru"}, 202)
+    p.get(f"{team.base}/reports/{r['id']}/export/pdf", 409)
+    assert finish(r["job_id"]) == "succeeded"
+    pdf = p.get(f"{team.base}/reports/{r['id']}/export/pdf")
+    assert pdf.content.startswith(b"%PDF") and "attachment" in pdf.headers["content-disposition"]
+    html = p.get(f"{team.base}/reports/{r['id']}/export/html").text
+    assert "<script" not in html and "Grid" in html
+    assert p.get(f"{team.base}/reports/{r['id']}/export/csv").text and p.http.get(f"/api/v1{team.base}/reports/{r['id']}/export/geojson").json()["type"] == "FeatureCollection"
+    p.post(f"{team.base}/comments", {"subject_type": "report", "subject_id": r["id"], "body": "<b>Check</b> the park"})
+    colleague.post(f"{team.base}/comments", {"subject_type": "report", "subject_id": r["id"], "body": "Done"})
+    notes = p.get("/notifications")["items"]
+    assert any(n["code"] == "comment_added" for n in notes) and any(n["code"] == "report_done" for n in notes)
+    actions = {x["action"] for x in p.get(f"{team.base}/activity")["items"]}
+    assert {"report.created", "report.exported", "comment.added", "ai.asked"} <= actions
+
+
+def test_exported_table_cannot_run_formulas(team):
+    trap = "=HYPERLINK(\"http://evil.example\")"
+    j = upload(team, collection(trap, geometry=shapely.geometry.mapping(ll(square(0, 0, 900))), boundary="administrative"), category="boundary")
+    assert finish(j["job"]["id"]) == "succeeded"
+    ids = [a["id"] for a in team.owner.get(f"{team.base}/areas")["items"] if a["name"] in (trap, "West")]
+    run = team.analyse("area_comparison", {"areas": [{"type": "feature", "id": i} for i in ids]})
+    csv = team.owner.get(f"{team.base}/analyses/{run['id']}/export/csv").text
+    assert "HYPERLINK" in csv and "\n=HYPER" not in csv and ',=HYPER' not in csv and ',"=HYPER' not in csv
+
+
+def test_locale(team):
+    en = team.owner.http.get(f"/api/v1{team.base}/analyses/catalog").json()["items"]
+    ru = team.owner.http.get(f"/api/v1{team.base}/analyses/catalog", headers={"x-atlas-locale": "ru"}).json()["items"]
+    assert len(en) == len(ru) >= 10 and all(a["title"] != b["title"] for a, b in zip(en, ru))
+
+
+def test_job_of_a_dead_worker_is_taken_again(team):
+    from atlas import jobs
+    run = team.owner.post(f"{team.base}/analyses", {"kind": "green_space", "params": {"area": AREA}}, 202)
+    jid = uuid.UUID(run["job_id"])
+    first = jobs.claim(only=jid)
+    assert first and jobs.claim(only=jid) is None  # nobody else can take it while the lease holds
+    with new_session() as s:
+        s.execute(text("update jobs set leased_until = now() - interval '1 second' where id = :i"), {"i": jid})
+        s.commit()
+    second = jobs.claim(only=jid)
+    assert second and second[1] == first[1] + 1
+    assert jobs.run_job(*first) != "succeeded"  # the first worker came back late and must not write
+    assert jobs.run_job(*second) == "succeeded"
+    assert team.owner.get(f"{team.base}/analyses/{run['id']}")["status"] == "succeeded"
+
+
+def test_delete_needs_the_name(team):
+    team.owner.post(f"{team.base}/delete", {"name": "wrong"}, 422)
+    team.owner.post(f"{team.base}/delete", {"name": "Grid city"}, 204)
+    team.owner.get(f"{team.base}/overview", 404)

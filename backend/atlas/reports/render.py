@@ -1,0 +1,121 @@
+"""Report exports: HTML, PDF, CSV, GeoJSON. All four are made from the same view of the stored runs."""
+import csv
+import io
+import json
+import re
+from datetime import datetime
+from pathlib import Path
+
+from jinja2 import Environment, FileSystemLoader, select_autoescape
+from sqlalchemy.orm import Session
+
+from .. import texts
+from ..models import AnalysisRun, Report, Workspace
+from . import build, svgmap
+
+HERE = Path(__file__).parent
+_env = Environment(loader=FileSystemLoader(HERE / "templates"), autoescape=select_autoescape(["html"]), trim_blocks=True, lstrip_blocks=True)
+WORDS = {
+    "summary": ("Summary", "Главное"), "area": ("Area", "Территория"), "generated": ("Generated", "Создан"), "sources": ("Data sources", "Источники данных"), "method": ("Method", "Метод"),
+    "limitations": ("Limitations", "Ограничения"), "assumptions": ("Assumptions", "Допущения"), "scenario": ("Scenario", "Сценарий"), "indicator": ("Indicator", "Показатель"), "value": ("Value", "Значение"),
+    "provider": ("Provider", "Поставщик"), "date": ("Date of data", "Дата данных"), "license": ("Licence", "Лицензия"), "objects": ("Objects used", "Использовано объектов"), "dataset": ("Dataset", "Набор данных"),
+    "whole": ("Whole workspace", "Вся рабочая область"), "drawn": ("Drawn area", "Нарисованная территория"), "completeness": ("Data completeness", "Полнота данных"), "synthetic": ("synthetic demonstration data", "синтетические демонстрационные данные"),
+    "hypothetical": ("Modeled result under the selected assumptions. It is not a forecast.", "Модельный результат при выбранных допущениях. Это не прогноз."),
+    "skipped": ("Not included", "Не вошло"), "no_date": ("not stated", "не указана"), "made_with": ("Made with ATLAS from the data listed above. A planning aid, not an engineering certificate.", "Сделано в ATLAS по данным, перечисленным выше. Помощь в планировании, а не инженерное заключение."),
+    "version": ("version", "версия"), "observed": ("observed", "из данных"), "assumption": ("assumption", "допущение"),
+}
+
+
+def cell_text(v, unit: str, lang: str, row_unit: str | None = None, signed: bool = False) -> str:
+    if v is None:
+        return "—"
+    if isinstance(v, dict):
+        return v["label"]
+    if unit in ("text", "date"):
+        return str(v)
+    if unit == "value":
+        unit = row_unit or "decimal"
+    return texts.quantity(v, unit, lang, signed)
+
+
+def view(db: Session, ws: Workspace, report: Report) -> dict:
+    lang = report.locale
+    c = report.content
+    w = {k: v[lang == "ru"] for k, v in WORDS.items()}
+    sections = []
+    for run in build.load_runs(db, report):
+        shown = texts.localize(run.result, lang)
+        drawn = svgmap.render(db, ws, run, lang)
+        tables = []
+        for t in shown["tables"]:
+            rows = []
+            for r in t["rows"]:
+                row_unit = r[0]["unit"] if isinstance(r[0], dict) and "unit" in r[0] else None
+                rows.append([cell_text(v, col["unit"], lang, ("pp" if row_unit == "pct" else row_unit) if col["key"] == "difference" else row_unit,
+                                       col["key"] in ("difference", "change_pct")) for v, col in zip(r, t["columns"], strict=True)])
+            tables.append({"title": t["title"], "columns": [{"label": x["label"], "number": x["unit"] not in ("text", "category", "landuse", "metric", "op", "date")} for x in t["columns"]], "rows": rows})
+        sections.append({
+            "title": texts.analysis(run.kind, lang)["title"], "question": texts.analysis(run.kind, lang)["question"], "method": texts.analysis(run.kind, lang)["method"], "method_version": run.method_version,
+            "metrics": [{"label": m["label"], "value": texts.quantity(m["value"], m["unit"], lang), "kind": w.get(m["kind"], "")} for m in shown["metrics"]],
+            "tables": tables, "map": json.loads(drawn) if drawn else None, "assumptions": [a["text"] for a in shown["assumptions"]],
+            "completeness": [f"{x['label']}: {texts.quantity(x['share'] * 100, 'pct', lang)}" for x in shown["completeness"]], "run_id": str(run.id),
+        })
+    area_type = (report.params.get("area") or {}).get("type", "workspace")
+    when = datetime.fromisoformat(c["generated_at"])
+    return {
+        "lang": lang, "w": w, "title": report.title, "workspace": c["workspace"], "area": c["area"] or (w["whole"] if area_type == "workspace" else w["drawn"]),
+        "area_size": texts.quantity(c["area_m2"], "m2", lang), "generated": when.strftime("%d.%m.%Y %H:%M UTC" if lang == "ru" else "%d %B %Y, %H:%M UTC"), "scenario": c["scenario"],
+        "summary": [s["text"] for s in c["summary"]], "sections": sections, "limitations": c["limitations"],
+        "skipped": [f"{texts.analysis(s['kind'], lang)['title']}: {s['message']}" for s in c["skipped"]],
+        "sources": [{"name": s["name"], "version": s["version"], "provider": s["provider"] or "—", "date": s["observed_on"] or w["no_date"], "license": s["license"] or w["no_date"],
+                     "url": s["url"] if re.match(r"^https?://", s["url"] or "") else None, "attribution": s["attribution"], "objects": texts.number(s["features_used"], lang), "synthetic": s["synthetic"]} for s in c["sources"]],
+    }
+
+
+def to_html(v: dict) -> str:
+    return _env.get_template("report.html").render(**v)
+
+
+def to_pdf(v: dict) -> bytes:
+    """Typst receives the content as JSON data, never as markup, so text from a dataset cannot become document code."""
+    import typst
+    data = json.loads(json.dumps(v))
+    images = {}
+    for i, s in enumerate(data["sections"]):
+        if s["map"]:
+            images[str(i)] = s["map"].pop("svg")
+    return typst.compile((HERE / "templates" / "report.typ").read_bytes(), format="pdf", font_paths=[str(HERE / "fonts")], ignore_system_fonts=True,
+                         sys_inputs={"data": json.dumps(data, ensure_ascii=False), "maps": json.dumps(images, ensure_ascii=False)})
+
+
+def _safe_cell(x):
+    """Spreadsheets run cells that start with these characters as formulas."""
+    return "'" + x if isinstance(x, str) and x[:1] in ("=", "+", "-", "@", "\t", "\r") else x
+
+
+def to_csv(runs: list[AnalysisRun], lang: str) -> str:
+    out = io.StringIO()
+    w = csv.writer(out)
+    w.writerow(["analysis", "table", "row", "column", "value", "unit"])
+    for run in runs:
+        shown = texts.localize(run.result, lang)
+        title = texts.analysis(run.kind, lang)["title"]
+        for m in shown["metrics"]:
+            w.writerow([_safe_cell(x) for x in (title, "", m["label"], "", m["value"], m["unit"])])
+        for t in shown["tables"]:
+            for i, r in enumerate(t["rows"], 1):
+                row_unit = r[0].get("unit") if isinstance(r[0], dict) else None
+                name = r[0]["label"] if isinstance(r[0], dict) else r[0]
+                for v, col in list(zip(r, t["columns"], strict=True))[1:]:
+                    w.writerow([_safe_cell(x) for x in (title, t["title"], name if name is not None else i, col["label"], v["label"] if isinstance(v, dict) else v, row_unit if col["unit"] == "value" else col["unit"])])
+    return "\ufeff" + out.getvalue()
+
+
+def to_geojson(runs: list[AnalysisRun], lang: str) -> dict:
+    features = []
+    for run in runs:
+        if run.geo:
+            title = texts.analysis(run.kind, lang)["title"]
+            for f in run.geo["features"]:
+                features.append({**f, "properties": {**f["properties"], "analysis": title, "run_id": str(run.id), "hypothetical": run.scenario_version_id is not None}})
+    return {"type": "FeatureCollection", "features": features}

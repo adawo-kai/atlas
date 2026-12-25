@@ -1,0 +1,54 @@
+[project]
+name = "atlas-backend"
+version = "0.1.0"
+description = "ATLAS — Urban Intelligence & Digital Twin Platform (API, worker, geospatial engine)"
+requires-python = ">=3.12,<3.14"
+dependencies = [
+    "alembic>=1.20.1",
+    "anthropic>=2.25.0",
+    "argon2-cffi>=25.1.0",
+    "defusedxml>=0.7.1",
+    "fastapi>=0.168.5",
+    "geoalchemy2>=0.21.0",
+    "httpx>=0.29.0",
+    "jinja2>=3.1.6",
+    "numpy>=2.5.5",
+    "psycopg[binary]>=3.3.11",
+    "pydantic>=2.14.4",
+    "pydantic-settings>=2.16.4",
+    "pyogrio>=0.13.0",
+    "pyproj>=3.8.0",
+    "python-multipart>=0.0.37",
+    "scipy>=1.18.1",
+    "shapely>=2.2.0",
+    "sqlalchemy>=2",
+    "typst>=0.15.2",
+    "uvicorn[standard]>=0.58.0",
+]
+
+[tool.uv]
+package = false
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+
+[dependency-groups]
+dev = [
+    "pypdf>=7.4.2",
+    "pytest>=9.2.0",
+    "pytest-xdist>=3.9.0",
+    "ruff>=0.17.8",
+]
+
+[tool.ruff]
+line-length = 200
+extend-exclude = ["alembic/versions"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "C4", "S"]
+# E501: long literals and signatures. S101: asserts state invariants. S608: SQL is built only from integers (SRID) and names fixed in code, values are bound.
+ignore = ["E501", "S101", "S608", "B905"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["S", "E402", "I001"]

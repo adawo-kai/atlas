@@ -1,0 +1,84 @@
+{
+ "name": [
+  "Two new neighbourhood parks",
+  "Два новых парка у домов"
+ ],
+ "description": [
+  "HYPOTHETICAL. Two small parks on open plots where many buildings are more than 800 m from a park. The plots were picked by geometry only: ownership, rules and costs were not checked.",
+  "ГИПОТЕТИЧЕСКИЙ. Два небольших парка на свободных участках там, где от многих зданий до парка больше 800 м. Участки выбраны только по геометрии: собственность, нормы и стоимость не проверялись."
+ ],
+ "note": [
+  "First version for discussion",
+  "Первая версия для обсуждения"
+ ],
+ "changes": [
+  {
+   "category": "park",
+   "name": [
+    "Proposed park, south",
+    "Предложенный парк, юг"
+   ],
+   "geometry": {
+    "type": "Polygon",
+    "coordinates": [
+     [
+      [
+       74.591005,
+       42.855811
+      ],
+      [
+       74.592114,
+       42.855811
+      ],
+      [
+       74.592114,
+       42.856895
+      ],
+      [
+       74.591005,
+       42.856895
+      ],
+      [
+       74.591005,
+       42.855811
+      ]
+     ]
+    ]
+   }
+  },
+  {
+   "category": "park",
+   "name": [
+    "Proposed park, east",
+    "Предложенный парк, восток"
+   ],
+   "geometry": {
+    "type": "Polygon",
+    "coordinates": [
+     [
+      [
+       74.618969,
+       42.886885
+      ],
+      [
+       74.620076,
+       42.886885
+      ],
+      [
+       74.620076,
+       42.88761
+      ],
+      [
+       74.618969,
+       42.88761
+      ],
+      [
+       74.618969,
+       42.886885
+      ]
+     ]
+    ]
+   }
+  }
+ ]
+}
