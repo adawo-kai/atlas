@@ -1,7 +1,9 @@
 """Reads uploaded files into geometry + attributes. Uploaded content is untrusted.
 
-GeoJSON, CSV and KML are parsed here; GeoPackage and Shapefile go through GDAL (pyogrio) only after their signature is
-checked, so an upload can never choose another GDAL driver (VRT, for example, can point at other files or URLs).
+GeoJSON, CSV, KML and GeoPackage are parsed here. Only a Shapefile goes through GDAL (pyogrio), under fixed file names and
+after its signature is checked, so an upload can never choose another GDAL driver (VRT, for example, can point at other
+files or URLs). A GeoPackage must not be given to GDAL: it is an SQLite database, and the SQLite inside GDAL has virtual
+tables (VirtualText, VirtualOGR) that a crafted file can use to read any other file of the server.
 Every record leaves the reader either as a Record or as a Problem; nothing is dropped silently.
 """
 import csv
@@ -9,7 +11,10 @@ import io
 import json
 import math
 import re
+import shutil
+import sqlite3
 import tempfile
+import time
 import zipfile
 from collections.abc import Iterator
 from dataclasses import dataclass, field
@@ -244,25 +249,78 @@ def _shapefile(path, srid, workdir):
     return Source("shapefile", srid, _gdal_rows(target, None))
 
 
-def _gpkg(path, srid, workdir):
-    import pyogrio
-    target = workdir / "data.gpkg"
-    target.write_bytes(path.read_bytes())  # GDAL may write next to a GeoPackage, so it gets a private copy
+MAX_CELL = 32 * 1024 * 1024  # bytes in one value of a GeoPackage
+_ENVELOPE = {0: 0, 1: 32, 2: 48, 3: 48, 4: 64}
+
+
+def _gpkg_shape(blob) -> BaseGeometry | None:
+    """The GeoPackage header (magic, version, flags, srs id, envelope) and then ordinary WKB."""
+    if not isinstance(blob, bytes) or len(blob) < 8 or blob[:2] != b"GP":
+        return None
+    envelope = _ENVELOPE.get(blob[3] >> 1 & 7)
+    if envelope is None:
+        return None
     try:
-        layers = [name for name, geom_type in pyogrio.list_layers(target) if geom_type is not None]
+        return shapely.from_wkb(blob[8 + envelope:])
+    except shapely.errors.GEOSException:
+        return None
+
+
+def _gpkg(path, srid, workdir):
+    """Plain tables of the GeoPackage, read with the SQLite of Python: it has no module that opens other files.
+
+    Views, virtual tables and generated columns are never read, so nothing written by the author of the file is executed."""
+    target = workdir / "data.gpkg"
+    shutil.copyfile(path, target)
+    db = sqlite3.connect(f"{target.as_uri()}?mode=ro&immutable=1", uri=True)
+    db.setlimit(sqlite3.SQLITE_LIMIT_LENGTH, MAX_CELL)
+    db.setlimit(sqlite3.SQLITE_LIMIT_ATTACHED, 0)
+    db.text_factory = lambda b: b.decode("utf-8", "replace")
+
+    def quoted(name: str) -> str:
+        return '"' + name.replace('"', '""') + '"'
+
+    try:
+        db.execute("pragma trusted_schema = off")
+        plain = {n for n, sql in db.execute("select name, sql from sqlite_master where type = 'table'") if not re.match(r"\s*create\s+virtual", sql or "", re.I)}
+        if not {"gpkg_contents", "gpkg_geometry_columns", "gpkg_spatial_ref_sys"} <= plain:
+            raise ImportFailed("gpkg_invalid", "The GeoPackage could not be read")
+        layers = [x for x in db.execute("select c.table_name, g.column_name, g.srs_id from gpkg_contents c join gpkg_geometry_columns g on g.table_name = c.table_name "
+                                        "where c.data_type = 'features' order by c.rowid limit 1000") if x[0] in plain]
         if not layers:
             raise ImportFailed("no_geometry", "The GeoPackage has no layer with geometry")
-        info = pyogrio.read_info(target, layer=layers[0])
+        layer, geom, srs = layers[0]
+        columns = [c[1] for c in db.execute(f"pragma table_info({quoted(layer)})")]  # generated columns are not in this list
+        key = next((c[1] for c in db.execute(f"pragma table_info({quoted(layer)})") if c[5]), None)
+        if geom not in columns:
+            raise ImportFailed("gpkg_invalid", "The GeoPackage could not be read")
+        system = db.execute("select organization, organization_coordsys_id, definition from gpkg_spatial_ref_sys where srs_id = ?", (srs,)).fetchone()
     except ImportFailed:
+        db.close()
         raise
-    except Exception:
+    except (sqlite3.Error, ValueError, TypeError, OverflowError):
+        db.close()
         raise ImportFailed("gpkg_invalid", "The GeoPackage could not be read") from None
-    notices = [Problem(None, "other_layers_skipped", ", ".join(map(str, layers[1:6])), "notice")] if len(layers) > 1 else []
+    notices = [Problem(None, "other_layers_skipped", ", ".join(str(x[0]) for x in layers[1:6])[:500], "notice")] if len(layers) > 1 else []
+    if srid is None and system:
+        org, code, definition = system
+        srid = code if str(org).upper() == "EPSG" and isinstance(code, int) and crs.valid_srid(code) else crs.srid_from_wkt(str(definition))
     if srid is None:
-        srid = crs.srid_from_wkt(info["crs"]) if info.get("crs") else None
-        if srid is None:
-            raise ImportFailed("crs_unknown", "The coordinate system is not stated in the file. Enter its EPSG code")
-    return Source("gpkg", srid, _gdal_rows(target, layers[0]), notices)
+        db.close()
+        raise ImportFailed("crs_unknown", "The coordinate system is not stated in the file. Enter its EPSG code")
+    names = [c for c in columns if c not in (geom, key)][:200]
+
+    def rows():
+        try:
+            wanted = ", ".join(quoted(c) for c in [geom, *([key] if key else []), *names])
+            for i, row in enumerate(db.execute(f"select {wanted} from {quoted(layer)}"), 1):
+                values = row[2:] if key else row[1:]
+                yield i, _gpkg_shape(row[0]), {n: v for n, v in zip(names, values) if not isinstance(v, bytes)}, str(row[1]) if key else None
+        except sqlite3.Error:
+            raise ImportFailed("file_unreadable", "The file could not be read, it may be damaged") from None
+        finally:
+            db.close()
+    return Source("gpkg", srid, rows(), notices)
 
 
 def _gdal_rows(target: Path, layer: str | None, chunk=20_000):
@@ -308,6 +366,24 @@ def clean_props(props: dict) -> dict:
     return out
 
 
+REPAIR_SECONDS = 60  # for all broken outlines of one file
+
+
+def _tangled(g: BaseGeometry) -> bool:
+    """Whether an outline crosses itself so often that repairing it could take minutes and gigabytes.
+
+    Counts pairs of edges whose boxes meet, in small portions, and stops at the limit."""
+    c, ring = shapely.get_coordinates(shapely.get_rings(shapely.get_parts(g)), return_index=True)
+    same = ring[:-1] == ring[1:]
+    edges = shapely.linestrings(np.stack([c[:-1][same], c[1:][same]], axis=1))
+    tree, left = shapely.STRtree(edges), 200_000 + 20 * len(edges)
+    for i in range(0, len(edges), 16):
+        left -= tree.query(edges[i:i + 16]).shape[1]
+        if left < 0:
+            return True
+    return False
+
+
 def _same_dimension(fixed: BaseGeometry, original: BaseGeometry) -> BaseGeometry | None:
     """make_valid may return a mix of types; keep the parts with the dimension of the original."""
     dim = shapely.get_dimensions(original)
@@ -319,6 +395,7 @@ def _same_dimension(fixed: BaseGeometry, original: BaseGeometry) -> BaseGeometry
 
 def read_records(source: Source) -> Iterator[Record | Problem]:
     cap = settings().max_vertices_per_feature
+    repairing = 0.0
     for row, raw, props, ref in source.rows:
         if row > settings().max_features_per_import + 1:
             raise ImportFailed("too_many_features", f"The file has more than {settings().max_features_per_import} records. Split it into parts")
@@ -349,7 +426,13 @@ def read_records(source: Source) -> Iterator[Record | Problem]:
         note = None
         if not g.is_valid:
             note = shapely.is_valid_reason(g)[:200]
-            g = _same_dimension(shapely.make_valid(g), g)
+            started = time.monotonic()
+            if repairing > REPAIR_SECONDS or (shapely.get_dimensions(g) == 2 and _tangled(g)):
+                yield Problem(row, "geometry_too_complex", note)
+                continue
+            # "structure" is hundreds of times faster on tangled outlines than the default method
+            g = _same_dimension(shapely.make_valid(g, method="structure", keep_collapsed=False), g)
+            repairing += time.monotonic() - started
             if g is None or not g.is_valid:
                 yield Problem(row, "geometry_invalid", note)
                 continue

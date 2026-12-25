@@ -11,6 +11,7 @@ from .. import jobs, ratelimit, texts
 from ..access import WS, Ctx
 from ..ai.narrate import claims
 from ..analytics import registry
+from ..analytics.core import AreaSpec
 from ..errors import AtlasError, not_found
 from ..geo.effective import resolve_area
 from ..models import AnalysisRun, Job, Report, Scenario, ScenarioVersion, User
@@ -31,7 +32,7 @@ class NewReport(Body):
     kind: Literal[tuple(build.KINDS)]
     title: Title | None = None
     locale: Literal["en", "ru"] | None = None
-    area: dict | None = None
+    area: AreaSpec | None = None
     minutes: Annotated[int, Field(ge=3, le=45)] | None = None
     category: Annotated[str, Field(max_length=30)] | None = None
     dataset_id: uuid.UUID | None = None

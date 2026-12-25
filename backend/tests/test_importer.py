@@ -2,6 +2,7 @@
 import io
 import json
 import sqlite3
+import time
 import zipfile
 
 import numpy as np
@@ -192,3 +193,68 @@ def test_too_many_vertices(tmp_path, monkeypatch):
     ({"landuse": "forest"}, "green"), ({"landuse": "retail"}, "landuse"), ({"natural": "water"}, "water"), ({"foo": "bar"}, "custom")])
 def test_classification(props, category):
     assert importer.classify(props)[0] == category
+
+
+def crafted_gpkg(tmp_path, virtual: str | None, select: str) -> bytes:
+    """A GeoPackage whose layer is a view, optionally over a virtual table that points at another file."""
+    p = tmp_path / "x.gpkg"
+    write_gdal(p, "GPKG")
+    db = sqlite3.connect(p)
+    layer, geom = db.execute("select table_name, column_name from gpkg_geometry_columns").fetchone()
+    db.execute("pragma writable_schema = on")
+    if virtual:
+        db.execute("insert into sqlite_master(type, name, tbl_name, rootpage, sql) values ('table', 'vt', 'vt', 0, ?)", (virtual,))
+    db.execute(f'create view v as select 1 as fid, "{geom}", {select} as name from "{layer}"')
+    for t in ("gpkg_contents", "gpkg_geometry_columns"):
+        db.execute(f"update {t} set table_name = 'v'" + (", identifier = 'v'" if t == "gpkg_contents" else ""))
+    db.commit()
+    db.close()
+    return p.read_bytes()
+
+
+@pytest.mark.parametrize("module", ["VirtualText('{0}','UTF-8',0,POINT,NONE,'|')", "VirtualOGR('{0}')"])
+def test_geopackage_cannot_read_other_files(tmp_path, module):
+    """GDAL answers this file with the content of the secret: a GeoPackage must never reach it."""
+    secret = tmp_path / "secret.txt"
+    secret.write_text("KEY=canary\nOTHER=canary\n")
+    data = crafted_gpkg(tmp_path, "CREATE VIRTUAL TABLE vt USING " + module.format(secret), "(select group_concat(COL001) from vt)")
+    with pytest.raises(importer.ImportFailed) as e:
+        read(tmp_path, "a.gpkg", data)
+    assert e.value.code in ("no_geometry", "gpkg_invalid")
+    # The same virtual table named directly as the layer.
+    db = sqlite3.connect(tmp_path / "x.gpkg")
+    for t in ("gpkg_contents", "gpkg_geometry_columns"):
+        db.execute(f"update {t} set table_name = 'vt'")
+    db.commit()
+    db.close()
+    with pytest.raises(importer.ImportFailed):
+        read(tmp_path, "a.gpkg", (tmp_path / "x.gpkg").read_bytes())
+
+
+def test_geopackage_views_are_not_executed(tmp_path):
+    with pytest.raises(importer.ImportFailed) as e:
+        read(tmp_path, "a.gpkg", crafted_gpkg(tmp_path, None, "hex(zeroblob(400000000))"))
+    assert e.value.code == "no_geometry"
+
+
+def test_geopackage_never_goes_to_gdal(tmp_path, monkeypatch):
+    import pyogrio
+    write_gdal(tmp_path / "x.gpkg", "GPKG")
+    data = (tmp_path / "x.gpkg").read_bytes()
+
+    def refuse(*a, **k):
+        raise AssertionError("GDAL was called")
+    for n in ("list_layers", "read_info"):
+        monkeypatch.setattr(pyogrio, n, refuse)
+    monkeypatch.setattr(pyogrio.raw, "read", refuse)
+    s, good, _ = read(tmp_path, "a.gpkg", data)
+    assert s.srid == 32643 and good[0].props["name"] == "Парк" and 74 < good[0].geom.centroid.x < 75 and good[0].ref
+
+
+def test_tangled_outline_does_not_stop_the_worker(tmp_path):
+    rng = np.random.default_rng(1)
+    ring = lambda n: [[*map(float, p)] for p in (lambda a: [*a, a[0]])(rng.random((n, 2)))]  # noqa: E731
+    t = time.monotonic()
+    _, good, bad = read(tmp_path, "a.geojson", fc(f({"type": "Polygon", "coordinates": [ring(200)]}), f({"type": "Polygon", "coordinates": [ring(20_000)]})))
+    assert time.monotonic() - t < 10  # the default repair needs minutes for the first of them
+    assert len(good) == 1 and good[0].geom.is_valid and [b.code for b in bad] == ["geometry_too_complex"]

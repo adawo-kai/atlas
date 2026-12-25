@@ -4,7 +4,7 @@ from datetime import UTC, datetime, timedelta
 from sqlalchemy import text
 
 from .config import settings
-from .db import session_scope
+from .db import counters
 from .errors import AtlasError
 
 LIMITS = {  # action: (hits, seconds); the limit of registrations comes from the settings
@@ -20,7 +20,7 @@ def hit(action: str, who: str) -> None:
     now = datetime.now(UTC)
     start = datetime.fromtimestamp(now.timestamp() // seconds * seconds, UTC)
     # Its own transaction: a failed login rolls back the request but must still be counted.
-    with session_scope() as s:
+    with counters().begin() as s:
         hits = s.execute(text(
             'insert into rate_buckets(key, "window", hits) values (:k, :w, 1) '
             'on conflict (key, "window") do update set hits = rate_buckets.hits + 1 returning hits'),

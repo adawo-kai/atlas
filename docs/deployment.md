@@ -13,7 +13,7 @@ Containers: `db` (PostGIS), `migrate` (runs once), `api`, `worker`, `web`. Only 
 ## On the internet
 
 1. A server with 4 GB of memory is a reasonable start for one city of this size.
-2. An HTTPS proxy (Caddy, nginx) in front of `web`. It must **replace** the `X-Forwarded-For` header with the address of the visitor, not add to the one it received: the limits on sign-in attempts rely on it.
+2. An HTTPS proxy (Caddy, nginx) in front of `web`. Put the address from which the proxy reaches `web` into `ATLAS_WEB_TRUSTED_PROXIES` (with Docker it is usually the gateway, 10.77.0.1). Without it all visitors count as one address and share the limits on sign-in attempts. Never put an address there that visitors can use directly.
 3. In `.env`: `ATLAS_ENV=production` and `ATLAS_COOKIE_SECURE=true`. The API refuses to start in production without the second one. The API description is switched off in production.
 4. `ATLAS_ALLOW_REGISTRATION=false` once the owner has an account, if people should join only by invitation.
 5. Never publish the ports of the database or of the API.

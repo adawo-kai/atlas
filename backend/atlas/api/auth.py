@@ -12,7 +12,7 @@ from .. import ratelimit
 from ..access import COOKIE, DB, CurrentUser, client_ip, permissions_of
 from ..config import settings
 from ..errors import AtlasError, not_found
-from ..models import AuditLog, Invitation, Membership, Notification, Organization, User, UserSession
+from ..models import AuditLog, Invitation, Membership, Notification, Organization, User, UserSession, Workspace, WorkspaceMember
 from ..security import hash_password, new_token, token_hash, verify_password
 from .common import Body, Email, Name, iso
 
@@ -84,6 +84,7 @@ def _accept(db: DB, user: User, token: str) -> Organization:
     if inv.email != user.email:
         raise AtlasError("invitation_other_email", "This invitation was made for another email address", 403)
     if not db.scalar(select(Membership.id).where(Membership.org_id == inv.org_id, Membership.user_id == user.id)):
+        db.execute(delete(WorkspaceMember).where(WorkspaceMember.user_id == user.id, WorkspaceMember.workspace_id.in_(select(Workspace.id).where(Workspace.org_id == inv.org_id))))
         db.add(Membership(org_id=inv.org_id, user_id=user.id, role=inv.role))
     inv.accepted_at = datetime.now(UTC)
     db.add(AuditLog(org_id=inv.org_id, user_id=user.id, action="member.joined", subject_type="user", subject_id=str(user.id), data={"name": user.name, "role": inv.role}))

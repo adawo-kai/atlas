@@ -4,10 +4,10 @@
 browser ── Next.js (3010) ── /api/v1 ──> FastAPI (8010) ──> PostgreSQL + PostGIS (5439)
                                                                  ▲
                                             worker: python -m atlas.jobs (queue in the same database)
-                                            files: storage/ (uploads), named by hash
+                                            files: storage/ (uploads until they are processed), random names
 ```
 
-The browser talks to one address. Next.js passes `/api/v1` to the API, so the API needs no CORS and the session cookie is never readable by scripts.
+The browser talks to one address. The web server (`web/server.mjs`, Next.js inside) passes `/api/v1` to the API, so the API needs no CORS and the session cookie is never readable by scripts.
 
 ## Backend, `backend/atlas`
 
@@ -16,7 +16,7 @@ The browser talks to one address. Next.js passes `/api/v1` to the API, so the AP
 | `main.py` | Application, request guard, security headers, one shape of errors |
 | `access.py` | Who is asking, which organization and city, which role. All routes of a city start here |
 | `api/` | Routes by subject: auth, organizations, data, maps, analysis, scenarios, reports, ai, collaboration |
-| `geo/` | File reading (`importer`), validation and storing (`ingest`), coordinate systems (`crs`), the state of a city with or without a scenario (`effective`) |
+| `geo/` | File reading, only Shapefile goes through GDAL; a GeoPackage is read directly, see the note in `importer.py`, (`importer`), validation and storing (`ingest`), coordinate systems (`crs`), the state of a city with or without a scenario (`effective`) |
 | `analytics/` | 13 calculations. Each declares its parameters, metrics, tables, map, assumptions and limits. `network.py` is the pedestrian graph |
 | `ai/` | `tools` (typed, limited to one city), `planner` (local rules), `provider` (Claude), `copilot`, `agents`, `narrate` (sentences from results) |
 | `reports/` | Builds a report from stored runs; HTML with Jinja, PDF with Typst, maps in SVG |

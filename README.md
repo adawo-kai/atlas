@@ -70,8 +70,8 @@ The browser tests register several people an hour from one address, so set `ATLA
 
 ```
 cd backend && .venv/Scripts/python -m atlas.admin reset-password person@example.com
-python scripts/dev.py backup           # archive of the database in .local/backups; copy storage/ too
-python scripts/dev.py reset-demo       # deletes and makes again only the demonstration organization
+python scripts/dev.py backup           # archive of the database in .local/backups
+python scripts/dev.py reset-demo --ru  # deletes and makes again only the demonstration organization (without --ru in English)
 ```
 
 ## Documents

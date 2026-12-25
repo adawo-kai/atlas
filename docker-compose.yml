@@ -52,6 +52,7 @@ services:
     image: atlas-web
     restart: unless-stopped
     ports: ["127.0.0.1:3010:3010"]
+    environment: { ATLAS_WEB_TRUSTED_PROXIES: "${ATLAS_WEB_TRUSTED_PROXIES:-}" }
     depends_on: { api: { condition: service_healthy } }
     security_opt: ["no-new-privileges:true"]
     cap_drop: [ALL]

@@ -336,3 +336,52 @@ def test_password_reset_by_the_server_administrator(team):
     team.owner.post("/auth/login", {"email": team.owner.email, "password": team.owner.password}, 401)
     team.owner.post("/auth/login", {"email": team.owner.email, "password": new}, 200)
     assert any(x["action"] == "user.password_reset" for x in team.owner.get(f"/organizations/{team.org}/audit")["items"])
+
+
+# ——— found by the security review of 26 December 2026
+def test_a_person_invited_again_does_not_get_the_old_role_back(team):
+    p = team.join("analyst")
+    who = next(m for m in team.owner.get(f"/organizations/{team.org}/members")["items"] if m["email"] == p.email)["user_id"]
+    with new_session() as s:
+        s.execute(text("insert into workspace_members(workspace_id, user_id, role) values (:w, :u, 'admin')"), {"w": team.ws, "u": who})
+        s.commit()
+    assert p.get(team.base)["role"] == "admin"
+    team.owner.call("DELETE", f"/organizations/{team.org}/members/{who}", 204)
+    inv = team.owner.post(f"/organizations/{team.org}/invitations", {"email": p.email, "role": "viewer"})
+    p.post(f"/invitations/{inv['token']}/accept", expect=200)
+    assert p.get(team.base)["role"] == "viewer"
+
+
+def test_unstorable_text_is_refused_and_not_logged(team, caplog):
+    email = f"nul-{uuid.uuid4().hex}@example.test"
+    r = new_client().post("/api/v1/auth/register", json={"email": email, "name": "a\x00b", "password": uuid.uuid4().hex})
+    assert r.status_code == 422 and r.json()["error"]["code"] == "invalid_value"
+    team.owner.post(f"{team.base}/scenarios", {"name": "a\x00b"}, 422)
+    assert email not in caplog.text and "argon2" not in caplog.text
+
+
+def test_report_with_a_broken_area(team):
+    team.owner.post(f"{team.base}/reports", {"kind": "green_space", "area": {"type": "polygon"}}, 422)
+
+
+def test_address_of_the_visitor():
+    from starlette.requests import Request
+
+    from atlas.access import client_ip
+
+    def ip(peer, forwarded=None):
+        return client_ip(Request({"type": "http", "client": (peer, 1), "headers": [(b"x-forwarded-for", forwarded.encode())] if forwarded else []}))
+    assert ip("203.0.113.5", "1.2.3.4") == "203.0.113.5"  # not a trusted proxy
+    assert ip("127.0.0.1", "1.2.3.4, 198.51.100.7") == "198.51.100.7"
+    assert ip("2001:db8:1:2::5") == ip("2001:db8:1:2:ffff::9") != ip("2001:db8:1:3::5")
+
+
+def test_many_requests_at_once_do_not_block_each_other(team):
+    """Each of these holds a connection and counts a limit in another one; from one shared pool they stopped for 30 seconds."""
+    import time
+    from concurrent.futures import ThreadPoolExecutor
+    people = [team.join("analyst") for _ in range(4)]
+    started = time.monotonic()
+    with ThreadPoolExecutor(40) as pool:
+        codes = list(pool.map(lambda i: people[i % 4].http.post(f"/api/v1{team.base}/analyses", json={"kind": "nope"}).status_code, range(80)))
+    assert set(codes) == {404} and time.monotonic() - started < 20

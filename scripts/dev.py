@@ -141,7 +141,7 @@ def start():
     if not (WEB / ".next" / "BUILD_ID").exists():
         print("web: building for the first time, about a minute")
         run("npm.cmd" if WIN else "npm", "run", "build", cwd=WEB)
-    spawn("web", ["node", WEB / "node_modules/next/dist/bin/next", "start", "-H", "127.0.0.1", "-p", WEB_PORT], WEB, {"ATLAS_API_URL": f"http://127.0.0.1:{API_PORT}"})
+    spawn("web", ["node", WEB / "server.mjs"], WEB, {"ATLAS_API_URL": f"http://127.0.0.1:{API_PORT}", "ATLAS_WEB_PORT": str(WEB_PORT)})
     for _ in range(60):
         if listening(API_PORT) and listening(WEB_PORT):
             print(f"ATLAS is ready: http://127.0.0.1:{WEB_PORT}")

@@ -1,7 +1,11 @@
 """One error shape for the whole API: {"error": {"code", "message", "details"}}."""
+import logging
+
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from sqlalchemy.exc import DataError
+from sqlalchemy.exc import TimeoutError as PoolTimeout
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 
@@ -40,3 +44,13 @@ def install(app: FastAPI) -> None:
         # The rejected input is left out: it may hold a password.
         fields = [{"field": ".".join(str(p) for p in x["loc"][1:]), "message": x["msg"]} for x in e.errors()[:20]]
         return JSONResponse(_body("validation_error", "Some fields are not valid", {"fields": fields}), 422)
+
+    @app.exception_handler(DataError)
+    async def _data(_: Request, e: DataError):
+        # PostgreSQL refused the value itself: a NUL character in a text, a number out of range.
+        logging.getLogger("atlas.api").warning("value refused by the database: %s", type(e.orig).__name__)
+        return JSONResponse(_body("invalid_value", "A field holds a character or number that cannot be stored"), 422)
+
+    @app.exception_handler(PoolTimeout)
+    async def _busy(_: Request, e: PoolTimeout):
+        return JSONResponse(_body("busy", "The server is busy, try again in a moment"), 503, {"Retry-After": "5"})

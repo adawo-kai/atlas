@@ -4,13 +4,13 @@ from typing import Annotated, Literal
 
 from fastapi import APIRouter
 from pydantic import Field, StringConstraints
-from sqlalchemy import func, select, text
+from sqlalchemy import delete, func, select, text
 
 from .. import ratelimit, storage
 from ..access import DB, ORG, Ctx, CurrentUser
 from ..config import settings
 from ..errors import AtlasError, forbidden, not_found
-from ..models import AIUsage, AuditLog, Dataset, DatasetVersion, Invitation, Job, Membership, Organization, User, Workspace
+from ..models import AIUsage, AuditLog, Dataset, DatasetVersion, Invitation, Job, Membership, Organization, User, Workspace, WorkspaceMember
 from ..security import new_token, token_hash
 from .common import Body, Email, Limit, Name, Offset, iso, page
 
@@ -128,6 +128,9 @@ def remove_member(user_id: uuid.UUID, ctx: ORG()):
     if m.role == "owner" and ctx.role != "owner":
         raise forbidden("Only an owner can remove an owner")
     _keep_an_owner(ctx, m)
+    # Roles in single cities go too: otherwise a later invitation as a viewer would bring back an old administrator.
+    cities = select(Workspace.id).where(Workspace.org_id == ctx.org.id)
+    ctx.db.execute(delete(WorkspaceMember).where(WorkspaceMember.user_id == user_id, WorkspaceMember.workspace_id.in_(cities)))
     ctx.db.delete(m)
     ctx.audit("member.removed", None, user=str(user_id), name=ctx.db.get(User, user_id).name)
 

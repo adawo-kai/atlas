@@ -9,7 +9,7 @@ Read this before relying on a result or opening ATLAS to other people.
 - **Claude as the language model.** The code follows the documentation and is tested with a stand-in. No real request was made, because no key was available. Quality and cost of answers are unknown.
 - **Load.** Measured by one person on one computer. Many people at once, a city of a million objects and long operation were not tested.
 - **Browsers.** Tested in Chrome only.
-- **Security.** Reviewed by an automated reviewer and by tests, see [ATLAS_TEST_STATUS.md](ATLAS_TEST_STATUS.md). There was no independent professional penetration test.
+- **Security.** Reviewed by an AI reviewer, its seven findings were fixed, see [ATLAS_TEST_STATUS.md](ATLAS_TEST_STATUS.md). There was no independent professional penetration test.
 
 ## Data
 
@@ -42,4 +42,5 @@ Read this before relying on a result or opening ATLAS to other people.
 
 - Backups are made by hand with `scripts/dev.py backup`, nothing runs on a schedule. A restore into a separate database was checked by hand on 26 December 2026 (row counts matched); it is not part of the automated tests.
 - One worker takes jobs in turn: a large import delays the jobs behind it. Start more workers to change that.
-- Uploaded files are stored on disk without encryption by ATLAS.
+- An upload stays in `storage/` until it is processed, a failed one for some days. ATLAS does not encrypt files or the database: use disk encryption.
+- A GeoPackage with curved geometry or with layers made as SQL views is not read; views are refused on purpose, for security.

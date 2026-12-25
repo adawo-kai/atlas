@@ -14,9 +14,9 @@ python scripts\dev.py start
 
 Остановить: `python scripts\dev.py stop`. Проверить, что работает: `python scripts\dev.py status`.
 
-Вернуть демо-город в исходное состояние: `python scripts\dev.py reset-demo`. Удалится только организация ATLAS Demo, остальные данные останутся.
+Вернуть демо-город в исходное состояние: `python scripts\dev.py reset-demo --ru`. Удалится только организация ATLAS Demo, остальные данные останутся.
 
-Копия базы: `python scripts\dev.py backup`. Папку `storage` нужно копировать отдельно.
+Копия базы: `python scripts\dev.py backup`.
 
 Забыт пароль: `cd backend`, затем `.venv\Scripts\python -m atlas.admin reset-password почта@example.com`.
 

@@ -1,4 +1,5 @@
 """Who may do what. Every workspace route goes through workspace_ctx(), every organization route through org_ctx()."""
+import ipaddress
 import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -66,8 +67,13 @@ def client_ip(request: Request) -> str:
     peer = request.client.host if request.client else "unknown"
     forwarded = request.headers.get("x-forwarded-for")
     if forwarded and peer in settings().trusted_proxies:
-        return forwarded.split(",")[-1].strip()[:64]
-    return peer
+        peer = forwarded.split(",")[-1].strip()[:64]
+    try:
+        address = ipaddress.ip_address(peer)
+    except ValueError:
+        return peer
+    # One subscriber has a whole /64 of IPv6 addresses.
+    return str(ipaddress.ip_network((address, 64), strict=False)) if address.version == 6 else peer
 
 
 def optional_user(request: Request, db: DB) -> User | None:

@@ -2,6 +2,7 @@
 
     uvicorn atlas.main:app --host 127.0.0.1 --port 8010
 """
+import asyncio
 import logging
 import time
 import uuid
@@ -13,7 +14,7 @@ from sqlalchemy import select, text
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from . import texts
-from .access import DB, PERMISSIONS
+from .access import COOKIE, DB, PERMISSIONS
 from .api import analysis, assistant, auth, collaboration, data, maps, organizations, scenarios, workspaces
 from .config import settings
 from .errors import install
@@ -23,10 +24,31 @@ from .reports.build import KINDS
 
 log = logging.getLogger("atlas.api")
 SAFE = {"GET", "HEAD", "OPTIONS"}
+AT_ONCE, WAITING = 10, 200  # requests of one signed-in browser that run together, and that may wait for their turn
 HEADERS = [
     (b"x-content-type-options", b"nosniff"), (b"x-frame-options", b"DENY"), (b"referrer-policy", b"same-origin"),
     (b"content-security-policy", b"default-src 'none'; frame-ancestors 'none'"), (b"cross-origin-resource-policy", b"same-origin"),
 ]
+
+
+class Turns:
+    """One person cannot take all threads and database connections: requests over the limit wait for the person's earlier ones."""
+
+    def __init__(self):
+        self.open: dict[bytes, list] = {}  # session cookie -> [requests, semaphore]
+
+    def enter(self, key: bytes) -> asyncio.Semaphore | None:
+        entry = self.open.setdefault(key, [0, asyncio.Semaphore(AT_ONCE)])
+        if entry[0] >= WAITING:
+            return None
+        entry[0] += 1
+        return entry[1]
+
+    def leave(self, key: bytes) -> None:
+        entry = self.open[key]
+        entry[0] -= 1
+        if not entry[0]:
+            del self.open[key]
 
 
 class Guard:
@@ -37,7 +59,7 @@ class Guard:
     """
 
     def __init__(self, app: ASGIApp):
-        self.app = app
+        self.app, self.turns = app, Turns()
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http":
@@ -76,7 +98,17 @@ class Guard:
             length = headers.get(b"content-length", b"0")
             if not length.isdigit() or int(length) > limit:
                 return await refuse(413, "body_too_big", "The request is too large")
-            await self.app(scope, counted, out)
+            key = self._session(headers)
+            if key is None:
+                await self.app(scope, counted, out)
+            elif (turn := self.turns.enter(key)) is None:
+                await refuse(429, "rate_limited", "Too many requests at once")
+            else:
+                try:
+                    async with turn:
+                        await self.app(scope, counted, out)
+                finally:
+                    self.turns.leave(key)
         except Exception:
             log.exception("request %s failed: %s %s", request_id, method, path)
             if state["status"] == 500:
@@ -84,6 +116,11 @@ class Guard:
         finally:
             # Path only: a query can hold what a person searched for.
             log.info("%s %s %s %s %.0fms", request_id, method, path, state["status"], (time.perf_counter() - started) * 1000)
+
+    @staticmethod
+    def _session(headers: dict[bytes, bytes]) -> bytes | None:
+        name = COOKIE.encode() + b"="
+        return next((c.strip()[len(name):] for c in headers.get(b"cookie", b"").split(b";") if c.strip().startswith(name)), None)
 
     @staticmethod
     def _same_site(headers: dict[bytes, bytes]) -> bool:
