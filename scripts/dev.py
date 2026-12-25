@@ -6,7 +6,7 @@
   status     show what is running
   db-start / db-stop
   migrate    apply database migrations
-  seed       create the demonstration organization (safe to repeat)
+  seed       create the demonstration organization (safe to repeat; add --ru for Russian)
   reset-demo delete and recreate only the demonstration organization
   test       run the backend tests
   backup     write a pg_dump archive to .local/backups
@@ -185,8 +185,8 @@ def backup():
 
 COMMANDS = {
     "setup": setup, "start": start, "stop": stop, "status": status, "db-start": db_start, "db-stop": db_stop, "migrate": migrate, "backup": backup,
-    "seed": lambda: run(PY, "-m", "atlas.demo.seed", cwd=BACKEND),
-    "reset-demo": lambda: run(PY, "-m", "atlas.demo.seed", "--reset", cwd=BACKEND),
+    "seed": lambda: run(PY, "-m", "atlas.demo.seed", *sys.argv[2:], cwd=BACKEND),
+    "reset-demo": lambda: run(PY, "-m", "atlas.demo.seed", "--reset", *sys.argv[2:], cwd=BACKEND),
     "test": lambda: run(PY, "-m", "pytest", *sys.argv[2:], cwd=BACKEND),
 }
 

@@ -100,7 +100,7 @@ def _by_district(env: Env, xy: np.ndarray, covered: np.ndarray, least: int = 20)
 
 
 class AccessParams(Params):
-    categories: list[Facility] = Field(default=["school", "healthcare", "park", "public_facility", "transit_stop"], min_length=1, max_length=6)
+    categories: list[Facility] = Field(default=["school", "healthcare", "park", "transit_stop"], min_length=1, max_length=6)
     minutes: Minutes = 15
     speed_kmh: Speed = 4.8
     cell_m: float = Field(100, ge=50, le=500)

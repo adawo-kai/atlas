@@ -6,6 +6,12 @@ from ..models import AnalysisRun
 from ..texts import category, landuse, metric, number, quantity
 
 
+def _day(iso: str | None) -> str:
+    """2020-12-25 as Russian readers write it. The number check reads both forms."""
+    y, m, d = (iso or "").split("-") if iso and iso.count("-") == 2 else ("", "", "")
+    return f"{d}.{m}.{y}" if y else str(iso)
+
+
 def claims(run: AnalysisRun, lang: str, place: str | None = None) -> list[dict]:
     if run.status != "succeeded" or not run.result:
         return []
@@ -94,7 +100,7 @@ def claims(run: AnalysisRun, lang: str, place: str | None = None) -> list[dict]:
     if k == "temporal_change":
         v = t["versions"]
         add(f"Between {v[0][1]} and {v[1][1]}: {q('objects_added')} outlines added, {q('objects_removed')} removed, {q('objects_reshaped')} reshaped, {q('objects_same')} unchanged.",
-            f"Между {v[0][1]} и {v[1][1]}: добавлено {q('objects_added')}, удалено {q('objects_removed')}, изменён контур у {q('objects_reshaped')}, без изменений {q('objects_same')}.",
+            f"Между {_day(v[0][1])} и {_day(v[1][1])}: добавлено {q('objects_added')}, удалено {q('objects_removed')}, изменён контур у {q('objects_reshaped')}, без изменений {q('objects_same')}.",
             "objects_added", "objects_removed", "objects_reshaped", "objects_same")
         add(f"The mapped area went from {q('mapped_area_before')} to {q('mapped_area_after')}.", f"Площадь на карте: была {q('mapped_area_before')}, стала {q('mapped_area_after')}.",
             "mapped_area_before", "mapped_area_after")

@@ -1,0 +1,36 @@
+name: CI
+on: { push: { branches: [main] }, pull_request: {} }
+permissions: { contents: read }
+env: { NEXT_TELEMETRY_DISABLED: "1" }
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      db:
+        image: postgis/postgis:17-3.5
+        env: { POSTGRES_USER: atlas, POSTGRES_PASSWORD: ci-only, POSTGRES_DB: atlas_test }
+        ports: ["5432:5432"]
+        options: --health-cmd "pg_isready -U atlas" --health-interval 5s --health-retries 20
+    env: { ATLAS_TEST_DATABASE_URL: "postgresql+psycopg://atlas:ci-only@127.0.0.1:5432/atlas_test" }
+    defaults: { run: { working-directory: backend } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - run: uv sync --frozen
+      - run: PGPASSWORD=ci-only psql -h 127.0.0.1 -U atlas -d atlas_test -c "create extension if not exists postgis; create extension if not exists pg_trgm"
+      - run: uv run ruff check .
+      - run: uv run pytest -n 4
+  web:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults: { run: { working-directory: web } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24, cache: npm, cache-dependency-path: web/package-lock.json }
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run lint
+      - run: npm test
+      - run: npm run build

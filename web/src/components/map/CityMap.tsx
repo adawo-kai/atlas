@@ -70,7 +70,7 @@ export function CityMap(props: Props) {
     try {
       m = new GLMap({
         container: box.current, style: { version: 8, sources: {}, layers: [] }, bounds: bbox, fitBoundsOptions: { padding: 24 }, attributionControl: false, maxPitch: 70, minZoom: 2, maxZoom: 20,
-        locale: { 'NavigationControl.ZoomIn': t('map.zoomIn'), 'NavigationControl.ZoomOut': t('map.zoomOut'), 'NavigationControl.ResetBearing': t('map.north'), 'Map.Title': label },
+        locale: { 'NavigationControl.ZoomIn': t('map.zoomIn'), 'NavigationControl.ZoomOut': t('map.zoomOut'), 'NavigationControl.ResetBearing': t('map.north'), 'Map.Title': label, ...(locale === 'ru' && { 'ScaleControl.Meters': 'м', 'ScaleControl.Kilometers': 'км', 'ScaleControl.Feet': 'фут', 'ScaleControl.Miles': 'ми' }) },
       })
     } catch {
       queueMicrotask(() => setFailed('webgl'))

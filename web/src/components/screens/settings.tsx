@@ -41,7 +41,7 @@ function Profile() {
     <div className="cols">
       <form className="panel stack" onSubmit={onForm((x) => save.mutate({ name: text(x, 'name'), locale: text(x, 'locale'), units: text(x, 'units'), timezone: text(x, 'timezone') }))}>
         <h2>{t('settings.profile')}</h2>
-        <Input label={t('common.name')} name="name" required maxLength={120} defaultValue={me.name} />
+        <Input label={t('common.person')} name="name" required maxLength={120} defaultValue={me.name} />
         <p><span className="muted">{t('auth.email')}</span><br />{me.email}</p>
         <Select label={t('settings.language')} name="locale" defaultValue={me.locale} options={[['en', 'English'], ['ru', 'Русский']]} />
         <Select label={t('settings.units')} name="units" defaultValue={me.units} options={[['metric', t('settings.metric')], ['imperial', t('settings.imperial')]]} hint={t('settings.unitsHint')} />
@@ -156,7 +156,7 @@ function MembersTab({ org, owner }: { org: string; owner: boolean }) {
       <Load of={members} height={200}>
         {(d) => (
           <div className="table"><table>
-            <thead><tr><th scope="col">{t('common.name')}</th><th scope="col">{t('auth.email')}</th><th scope="col">{t('team.role')}</th><th scope="col">{t('members.since')}</th><th scope="col"><span className="vh">{t('common.more')}</span></th></tr></thead>
+            <thead><tr><th scope="col">{t('common.person')}</th><th scope="col">{t('auth.email')}</th><th scope="col">{t('team.role')}</th><th scope="col">{t('members.since')}</th><th scope="col"><span className="vh">{t('common.more')}</span></th></tr></thead>
             <tbody>{d.items.map((m) => {
               const locked = m.role === 'owner' && !owner
               return <tr key={m.user_id}><td>{m.name}{m.you && <span className="muted"> ({t('team.you')})</span>}</td><td>{m.email}</td>

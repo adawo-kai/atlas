@@ -48,7 +48,7 @@ export function Landing() {
         {PARTS.map((k) => (
           <section key={k} className={`part ${k}`}>
             <div className="stack"><h2>{t(`landing.${k}`)}</h2><p>{t(`landing.${k}Text`)}</p></div>
-            <Image src={`/shots/${locale}-${k}.webp`} alt={t(`landing.${k}Alt`)} width={1440} height={900} sizes="(max-width: 900px) 100vw, 66vw" />
+            <Image src={`/shots/${locale}-${k}.webp`} alt={t(`landing.${k}Alt`)} width={1440} height={900} sizes="(max-width: 900px) 170vw, 66vw" />
           </section>
         ))}
         <section className="facts-wide">

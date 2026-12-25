@@ -210,7 +210,7 @@ export function Explorer() {
                 {listed.map((l) => (
                   <li key={l.id} className="layer">
                     <input type="checkbox" id={`l-${l.id}`} checked={l.visible} onChange={(e) => change(l.id, { visible: e.target.checked }, true)} />
-                    <span className="swatch" style={{ background: l.run_id ? 'linear-gradient(90deg, #b9d4d9 50%, #1b6c80 50%)' : l.style.color ?? CATEGORY[l.category ?? 'custom'], opacity: l.visible ? 1 : 0.4 }} />
+                    <span className="swatch" style={{ background: l.run_id ? 'linear-gradient(90deg, #b9d4d9 50%, #1b6c80 50%)' : l.style.color ?? CATEGORY[l.category ?? 'custom'], opacity: l.visible ? 1 : 0.4 }} />{/* taste-skill-ignore: two flat halves mark a calculated layer */}
                     <label htmlFor={`l-${l.id}`} className="clip" title={l.name}>{l.name} {l.count !== null && <span className="muted small num">{l.count.toLocaleString()}</span>}</label>
                     <Menu label={t('layers.actions', { name: l.name })} icon="more" align="right">
                       {(close) => (

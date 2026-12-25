@@ -1,5 +1,5 @@
 'use client'
-import { useTranslations } from 'next-intl'
+import { useLocale, useTranslations } from 'next-intl'
 import Link from 'next/link'
 import { useMemo, useRef, type ReactNode } from 'react'
 import { api, download } from '@/lib/api'
@@ -46,11 +46,11 @@ export function ResultTable({ table, limit }: { table: Table; limit?: number }) 
 }
 
 export function Legend({ geo }: { geo: Geo }) {
-  const t = useTranslations()
+  const t = useTranslations(), locale = useLocale()
   const { legend } = useMemo(() => scaleOf(geo), [geo])
   if (!legend.length) return null
   const unit = geo.scale === 'steps' ? 'min' : ''
-  return <div className="legend">{legend.map((e) => <span key={e.label}><i style={{ background: e.color }} />{e.key && t.has(`kinds.${e.label}`) ? t(`kinds.${e.label}`) : e.label}{unit && ` ${t('units.min')}`}</span>)}</div>
+  return <div className="legend">{legend.map((e) => <span key={e.label}><i style={{ background: e.color }} />{e.key && t.has(`kinds.${e.label}`) ? t(`kinds.${e.label}`) : locale === 'ru' ? e.label.replace(/(\d)\.(\d)/g, '$1,$2') : e.label}{unit && ` ${t('units.min')}`}</span>)}</div>
 }
 
 export function Sources({ sources }: { sources: Source[] }) {

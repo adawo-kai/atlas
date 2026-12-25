@@ -1,4 +1,4 @@
-"""python -m atlas.demo.seed [--reset]
+"""python -m atlas.demo.seed [--reset] [--ru]
 
 Creates a demonstration user, organization and city. The password is random and is written to .local/demo-login.txt, which git ignores.
 """
@@ -30,6 +30,8 @@ def main() -> None:
         if org:
             db.delete(org)
             db.flush()
+        if user and "--ru" in sys.argv:
+            user.locale = "ru"
         if not user or not LOGIN.exists():
             password = secrets.token_urlsafe(12)
             if user:

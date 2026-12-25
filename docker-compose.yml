@@ -1,0 +1,62 @@
+# docker compose up --build     then open http://127.0.0.1:3010
+# Needs .env with ATLAS_DB_APP_PASSWORD and ATLAS_DB_ADMIN_PASSWORD. For the internet put an HTTPS proxy in front, see docs/deployment.md.
+name: atlas
+
+x-app: &app
+  build: { context: ., dockerfile: docker/api.Dockerfile }
+  image: atlas-api
+  restart: unless-stopped
+  environment: &env
+    ATLAS_ENV: ${ATLAS_ENV:-development}
+    ATLAS_DATABASE_URL: postgresql+psycopg://atlas:${ATLAS_DB_APP_PASSWORD:?set it in .env}@db:5432/atlas
+    ATLAS_STORAGE_DIR: /app/storage
+    ATLAS_COOKIE_SECURE: ${ATLAS_COOKIE_SECURE:-false}
+    ATLAS_ALLOW_REGISTRATION: ${ATLAS_ALLOW_REGISTRATION:-true}
+    ATLAS_AI_PROVIDER: ${ATLAS_AI_PROVIDER:-local}
+    ATLAS_AI_MODEL: ${ATLAS_AI_MODEL:-claude-opus-5-6}
+    ATLAS_ANTHROPIC_API_KEY: ${ATLAS_ANTHROPIC_API_KEY:-}
+    ATLAS_TRUSTED_PROXIES: '["10.77.0.10"]'
+  volumes: [storage:/app/storage]
+  security_opt: ["no-new-privileges:true"]
+  cap_drop: [ALL]
+
+services:
+  db:
+    image: postgis/postgis:17-3.5
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: atlas_admin
+      POSTGRES_PASSWORD: ${ATLAS_DB_ADMIN_PASSWORD:?set it in .env}
+      ATLAS_DB_APP_PASSWORD: ${ATLAS_DB_APP_PASSWORD:?set it in .env}
+    volumes: [db:/var/lib/postgresql/data, ./docker/init.sh:/docker-entrypoint-initdb.d/20-atlas.sh:ro]
+    healthcheck: { test: ["CMD", "pg_isready", "-U", "atlas_admin"], interval: 5s, retries: 20 }
+    networks: [inside]
+  migrate:
+    <<: *app
+    restart: "no"
+    command: ["alembic", "upgrade", "head"]
+    depends_on: { db: { condition: service_healthy } }
+    networks: [inside]
+  api:
+    <<: *app
+    depends_on: { migrate: { condition: service_completed_successfully } }
+    healthcheck: { test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8010/readyz', timeout=3)"], interval: 10s, retries: 12 }
+    networks: [inside]
+  worker:
+    <<: *app
+    command: ["python", "-m", "atlas.jobs"]
+    depends_on: { migrate: { condition: service_completed_successfully } }
+    networks: [inside]
+  web:
+    build: { context: ., dockerfile: docker/web.Dockerfile, args: { ATLAS_API_URL: "http://api:8010" } }
+    image: atlas-web
+    restart: unless-stopped
+    ports: ["127.0.0.1:3010:3010"]
+    depends_on: { api: { condition: service_healthy } }
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    networks: { inside: { ipv4_address: 10.77.0.10 } }
+
+networks:
+  inside: { ipam: { config: [{ subnet: 10.77.0.0/24 }] } }
+volumes: { db: {}, storage: {} }

@@ -122,7 +122,7 @@ def area_comparison(env: Env, p: AreasParams) -> None:
 
 
 class ScenarioParams(Params):
-    categories: list[Facility] = Field(default=["school", "healthcare", "park", "public_facility", "transit_stop"], min_length=1, max_length=6)
+    categories: list[Facility] = Field(default=["school", "healthcare", "park", "transit_stop"], min_length=1, max_length=6)
     minutes: Minutes = 10
     speed_kmh: Speed = 4.8
 

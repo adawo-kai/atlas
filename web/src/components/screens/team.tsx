@@ -27,7 +27,7 @@ function Members() {
           <p className="muted">{t(d.visibility === 'org' ? 'team.open' : 'team.restricted')} {manage && <Link className="link" href={`/w/${ws.id}/settings?tab=members`}>{t('team.invite')}</Link>}</p>
           <div className="table">
             <table>
-              <thead><tr><th scope="col">{t('common.name')}</th><th scope="col">{t('team.role')}</th><th scope="col">{t('team.may')}</th></tr></thead>
+              <thead><tr><th scope="col">{t('common.person')}</th><th scope="col">{t('team.role')}</th><th scope="col">{t('team.may')}</th></tr></thead>
               <tbody>
                 {d.items.map((m) => (
                   <tr key={m.user_id}>

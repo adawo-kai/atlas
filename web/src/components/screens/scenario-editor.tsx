@@ -71,7 +71,7 @@ function Comparison({ scenario, version }: { scenario: ScenarioDetail; version: 
   const can = useCan()
   const runs = useRuns(`kind=scenario_comparison&scenario_version_id=${version.id}&limit=10`)
   const [minutes, setMinutes] = useState('10')
-  const [categories, setCategories] = useState<string[]>(['school', 'healthcare', 'park', 'transit_stop', 'public_facility'])
+  const [categories, setCategories] = useState<string[]>(['school', 'healthcare', 'park', 'transit_stop'])
   const [chosen, setChosen] = useState<string | null>(null)
   const start = useWrite<void, Run>((_, b) => api(`${b}/analyses`, { body: { kind: 'scenario_comparison', scenario_version_id: version.id, params: { minutes: Number(minutes), categories } } }), ['analyses', 'jobs'], (r) => setChosen(r.id))
   const items = runs.data?.items ?? []
