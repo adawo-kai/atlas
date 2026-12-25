@@ -16,7 +16,7 @@ The browser talks to one address. The web server (`web/server.mjs`, Next.js insi
 | `main.py` | Application, request guard, security headers, one shape of errors |
 | `access.py` | Who is asking, which organization and city, which role. All routes of a city start here |
 | `api/` | Routes by subject: auth, organizations, data, maps, analysis, scenarios, reports, ai, collaboration |
-| `geo/` | File reading, only Shapefile goes through GDAL; a GeoPackage is read directly, see the note in `importer.py`, (`importer`), validation and storing (`ingest`), coordinate systems (`crs`), the state of a city with or without a scenario (`effective`) |
+| `geo/` | File reading (`importer`; only a Shapefile goes through GDAL, the reason is written there), validation and storing (`ingest`), coordinate systems (`crs`), the state of a city with or without a scenario (`effective`) |
 | `analytics/` | 13 calculations. Each declares its parameters, metrics, tables, map, assumptions and limits. `network.py` is the pedestrian graph |
 | `ai/` | `tools` (typed, limited to one city), `planner` (local rules), `provider` (Claude), `copilot`, `agents`, `narrate` (sentences from results) |
 | `reports/` | Builds a report from stored runs; HTML with Jinja, PDF with Typst, maps in SVG |

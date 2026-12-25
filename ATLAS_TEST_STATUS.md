@@ -9,7 +9,7 @@ Last full run: 26 December 2026, on the development computer (Windows 11, Chrome
 | Browser tests (`playwright`, whole way from registration to history) | 14 passed, 1.3 min |
 | `ruff`, `eslint`, `tsc`, production build | clean |
 | `npm audit` of production packages | 0 known vulnerabilities |
-| All 21 pages in Russian and English at 1440 and 390 px: console errors, sideways scrolling | none found |
+| Every page at 1440 and 390 px: console errors, sideways scrolling | none found. English: 21 pages, before the last small fixes. Russian: 20 pages (a report was not open), 8 of them again on the final build |
 | Stop and start of everything: same data | yes |
 | Backup restored into a separate database | row counts equal |
 | `docker compose config` | accepted |
