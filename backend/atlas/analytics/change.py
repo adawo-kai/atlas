@@ -9,7 +9,7 @@ from pydantic import Field
 from sqlalchemy import select, text
 
 from ..errors import AtlasError, not_found
-from ..geo.effective import State, load_state, resolve_area
+from ..geo.effective import State, load_state, resolve_area, stale_targets
 from ..models import Dataset, DatasetVersion, Scenario
 from . import core, mobility, urban
 from .core import (
@@ -165,6 +165,9 @@ def plans_comparison(env: Env, p: PlansParams) -> None:
         env.limit("different_data")
     names = [f"{env.db.get(Scenario, v.scenario_id).name[:80]}, {v.number}" for v in (other.scenario_version, env.state.scenario_version)]
     _compare(env, p, other, "plans_comparison", *names)
+    env.state.add_used(other.used)  # the data of both is named as a source
+    if stale := stale_targets(env.db, other):
+        env.limit("stale_target", n=stale)
 
 
 def _compare(env: Env, p: ScenarioParams, before_state: State, table: str, first: str, second: str) -> None:

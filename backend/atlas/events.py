@@ -1,7 +1,8 @@
 """The record of the server: sign-ins, refused requests, unexpected errors.
 
 Written in a transaction of its own, because the request it is about is often rolled back. A flood of refused requests must not fill the disk, so at most
-PER_MINUTE records are written in one minute by one process. Passwords, codes, tokens and request bodies never come here.
+PER_MINUTE records are written in one minute by one process. Requests of other sites need no account, so they have a small budget of their own
+and cannot push the sign-ins out of the record. Passwords, codes, tokens and request bodies never come here.
 """
 import json
 import logging
@@ -14,22 +15,22 @@ from sqlalchemy import text
 from .db import counters
 
 log = logging.getLogger("atlas.events")
-PER_MINUTE, KEEP_DAYS = 240, 180
+PER_MINUTE, STRANGERS_PER_MINUTE, KEEP_DAYS = 240, 30, 180
 SIGN_IN = ("sign_in", "sign_in_failed", "code_failed", "sign_in_blocked", "sign_out", "password_changed", "password_reset", "two_step_on", "two_step_off", "two_step_reset", "registered", "session_ended")
-_lock, _minute = threading.Lock(), [0, 0]
+_lock, _minute = threading.Lock(), {True: [0, 0], False: [0, 0]}
 
 
-def _room() -> bool:
-    now = int(time.monotonic() // 60)
+def _room(stranger: bool) -> bool:
+    now, count = int(time.monotonic() // 60), _minute[stranger]
     with _lock:
-        if _minute[0] != now:
-            _minute[:] = [now, 0]
-        _minute[1] += 1
-        return _minute[1] <= PER_MINUTE
+        if count[0] != now:
+            count[:] = [now, 0]
+        count[1] += 1
+        return count[1] <= (STRANGERS_PER_MINUTE if stranger else PER_MINUTE)
 
 
 def record(kind: str, user_id: uuid.UUID | None = None, ip: str | None = None, request_id: str | None = None, **data) -> None:
-    if not _room():
+    if not _room(kind == "refused_cross_site"):
         return
     try:
         with counters().begin() as c:

@@ -8,6 +8,7 @@ from .. import quality, texts
 from ..errors import AtlasError
 from ..models import Dataset, DatasetVersion, QualityReport, Report, Workspace
 
+AT_ONCE = 20_000  # objects that are checked within a web request, about a second
 WORDS = {
     "title": ("Checks of the datasets", "Проверка наборов данных"), "question": ("Can the calculations rely on this data", "Можно ли опираться на эти данные в расчётах"),
     "method": ("Every dataset in use is checked by the same {n} rules: shapes, position, repeats, identifiers, names, source. An error means that an object cannot be used, a warning that it is worth looking at. Remarks for information are not counted against an object.",
@@ -28,8 +29,10 @@ def _say(key: str, lang: str, **values) -> str:
     return WORDS[key][lang == "ru"].format(**values)
 
 
-def current(db: Session, ws: Workspace, user_id: uuid.UUID | None, on_progress=lambda step, pct: None) -> list[dict]:
-    """The checks of all versions in use. A version that has not been checked yet is checked now."""
+def current(db: Session, ws: Workspace, user_id: uuid.UUID | None, on_progress=lambda step, pct: None, wait: bool = True) -> list[dict]:
+    """The checks of all versions in use. A version that has not been checked yet is checked now. Without `wait` that is done
+    only for as many objects as a person can wait for; larger datasets are handed to the worker and left out."""
+    room = AT_ONCE
     found = db.execute(select(Dataset, DatasetVersion).join(DatasetVersion, DatasetVersion.id == Dataset.active_version_id).where(Dataset.workspace_id == ws.id).order_by(Dataset.name)).all()
     rows = []
     for i, (d, v) in enumerate(found):
@@ -37,7 +40,12 @@ def current(db: Session, ws: Workspace, user_id: uuid.UUID | None, on_progress=l
         q = db.scalar(select(QualityReport).where(QualityReport.version_id == v.id, QualityReport.status == "succeeded", QualityReport.rules == quality.RULES).order_by(QualityReport.created_at.desc()).limit(1))
         # What is known about the source can be edited without a new version, so an earlier check may be behind.
         if q is None or d.updated_at > q.created_at:
-            q = QualityReport(workspace_id=ws.id, dataset_id=d.id, version_id=v.id, created_by=user_id)
+            room -= v.feature_count
+            if not wait and room < 0:
+                if not db.scalar(select(QualityReport.id).where(QualityReport.dataset_id == d.id, QualityReport.status.in_(("queued", "running"))).limit(1)):
+                    quality.request(db, ws, d, user_id)
+                continue
+            q = QualityReport(workspace_id=ws.id, dataset_id=d.id, version_id=v.id, version_number=v.number, created_by=user_id)
             db.add(q)
             db.flush()
             quality.check(db, ws, q)

@@ -6,9 +6,9 @@
 
 | Check | Before | Now |
 | --- | --- | --- |
-| Backend (`pytest`, real PostGIS) | 169 passed | 266 passed |
+| Backend (`pytest`, real PostGIS) | 169 passed | 279 passed |
 | Web unit tests (`vitest`) | 18 passed | 18 passed |
-| Browser (`playwright`, on a separate copy of the program) | 16 passed | 24 passed, 2.6 min |
+| Browser (`playwright`, on a separate copy of the program) | 16 passed | 24 passed, about 3 min |
 | `ruff`, `eslint`, `tsc`, production build | clean | clean |
 
 No existing test was removed.
@@ -46,6 +46,27 @@ No existing test was removed.
 The 60.2 s were measured with the code of this mission before the last change. "New" calculations use a street network that was already built.
 
 Forty requests at once of one person: 20.4 s with 78 refusals before, 0.74 s without refusals now.
+
+## Review at the end
+
+A second AI reviewer, who had not written the code, read everything that this mission added. It found no critical problem, 2 serious, 7 medium and 3 small ones. All twelve were fixed (migration 0005). Ten have tests of their own; the limit on repeated corrections and the container setting for the second place of archives were checked more lightly (the first by a refusal test of the same correction, the second by `docker compose config`).
+
+| Found | Now |
+| --- | --- |
+| Undo and redo could put two changes of one object into a draft, so it was counted twice | Refused, and the database allows only one |
+| After a change of the key of two-step sign-in an older archive could not be restored | The data comes back, with a remark which key is missing |
+| Redo brought back a step that had been discarded | A new step closes the way to discarded ones for good |
+| After a correction of data a changed object in a draft was counted twice | Drafts move to the same objects of the new version, and back |
+| A street drawn at the wrong moment could stay in the shared street network | The shared network never reads a scenario |
+| Old archives were removed before the new one was checked | They go only after a successful trial restore |
+| Some failures of a check were not reported; a check that was cut off was not repeated | Both are |
+| An open copy of the database could stay after a sudden stop, or land on a USB stick during a restore | Leftovers are removed; a restore unpacks on the disk of the program |
+| Corrections could be repeated without limit; a question about data could hold the server | Limits; large checks go to the worker |
+| Drawing an object deleted the earlier checks of drawn data | They stay |
+| A comparison of two scenarios did not name the troubles and sources of the second | It does |
+| Foreign requests could push sign-ins out of the record | They have a small budget of their own |
+
+An older fault next to these was fixed too: a saved scenario lost its hand-drawn object after the next drawing.
 
 ## Not checked
 

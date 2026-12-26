@@ -297,6 +297,7 @@ def create(automatic: bool = False) -> Path:
     s = settings()
     s.backup_dir.mkdir(parents=True, exist_ok=True)
     with _alone():
+        _clear()
         with session_scope() as db:
             # A run that was cut off, for example by a power failure, must not look as if it still went on.
             for lost in db.scalars(select(BackupRun).where(BackupRun.status == "running")):
@@ -333,53 +334,93 @@ def create(automatic: bool = False) -> Path:
             run.files, run.rows, run.copied, run.error = len(manifest["files"]), sum(manifest["rows"].values()), copied, trouble
             if trouble:
                 _tell_owners(db, "backup_not_copied", error=trouble)
-        for folder in filter(None, (s.backup_dir, s.backup_copy_dir if copied else None)):
-            for old in sorted(folder.glob("atlas-auto-*.atlasbak"))[:-s.backup_keep]:
-                old.unlink()  # only automatic archives, made by this function
     log.info("backup made: %s, %s KB", target.name, target.stat().st_size // 1024)
     return target
 
 
 # ——— restoring
-def _restore_into(database: str, folder: Path, manifest: dict) -> None:
-    """Make a new database from an unpacked archive and compare the rows of every table."""
+def _restore_into(database: str, folder: Path, manifest: dict) -> str | None:
+    """Make a new database from an unpacked archive and compare the rows of every table. When that fails, the new database is removed.
+
+    Returns a remark when some secrets of two-step sign-in do not open: the key they were closed with is gone. That must not keep all other data back."""
     if not re.fullmatch(r"[a-z_0-9]+", database):
         raise BackupError("Wrong name of a database")
     owner = make_url(settings().database_url.get_secret_value()).username
     with _admin("postgres") as c:
         c.execute(text(f'create database "{database}" owner "{owner}" template template0'))
+    try:
+        return _fill(database, folder, manifest)
+    except BaseException:
+        with _admin("postgres") as c:
+            c.execute(text(f'drop database if exists "{database}" with (force)'))  # made a moment ago, by this function
+        raise
+
+
+def _fill(database: str, folder: Path, manifest: dict) -> str | None:
     _pg("pg_restore", _admin_url(database), "--exit-on-error", "-d", database, folder / "database.dump")
     with _admin(database) as c:
         found = _counts(c)
         if found != manifest["rows"]:
             wrong = [t for t in manifest["rows"] if found.get(t) != manifest["rows"][t]]
             raise BackupError(f"After the restore these tables differ: {', '.join(wrong)[:200]}")
+        closed = 0
         for user, secret in c.execute(text("select id, totp_secret from users where totp_secret is not null")).all():
-            vault.reveal(secret, f"totp:{user}")
+            try:
+                vault.reveal(secret, f"totp:{user}")
+            except vault.VaultError:
+                closed += 1
+    if not closed:
+        return None
+    return (f"Two-step sign-in of {closed} accounts does not open with the present keys. Add the key {manifest.get('secret_key_id')} to ATLAS_SECRET_KEYS "
+            "or turn two-step sign-in off for these people: python -m atlas.admin reset-two-step <email>")
 
 
 def _drop(database: str) -> None:
-    if not database.startswith("atlas_restore_check_"):
+    if not database.startswith(_check_name("")):
         raise BackupError("Only the database of a check is removed")
     with _admin("postgres") as c:
         c.execute(text(f'drop database if exists "{database}" with (force)'))
 
 
+def _check_name(tail: str) -> str:
+    return f"atlas_restore_check_{make_url(settings().database_url.get_secret_value()).database}_{tail}"
+
+
+def _clear(databases: bool = False) -> None:
+    """What a backup or a check leaves when the computer is switched off in the middle: an open copy of the database. Only under the lock."""
+    s = settings()
+    for folder in (p for prefix in ("making-*", "checking-*") for p in s.backup_dir.glob(prefix)):
+        shutil.rmtree(folder, ignore_errors=True)
+    for part in s.backup_dir.glob("atlas-*.part"):
+        part.unlink(missing_ok=True)
+    if databases:
+        with _admin("postgres") as c:
+            left = [d for d in c.scalars(text("select datname from pg_database")) if re.fullmatch(re.escape(_check_name("")) + "[0-9a-f]{8}", d)]
+        for name in left:
+            _drop(name)
+
+
 def check(file: Path | None = None) -> dict:
+    with _alone():
+        return _check(file)
+
+
+def _check(file: Path | None) -> dict:
     file = file or (archives() or [None])[-1]
     if not file or not file.exists():
         raise BackupError("There is no archive")
-    name, error, manifest = f"atlas_restore_check_{secrets.token_hex(4)}", None, None
+    name, error, remark, manifest = _check_name(secrets.token_hex(4)), None, None, None
     try:
+        _clear(databases=True)
         with tempfile.TemporaryDirectory(dir=settings().backup_dir, prefix="checking-") as tmp:
             manifest = unpack(file, Path(tmp))
             try:
-                _restore_into(name, Path(tmp), manifest)
+                remark = _restore_into(name, Path(tmp), manifest)
             finally:
                 _drop(name)
-    except (BackupError, vault.VaultError) as e:
-        error = str(e)
-    detail = error or f"{len(manifest['rows'])} tables, {sum(manifest['rows'].values())} rows, {len(manifest['files'])} files"
+    except Exception as e:  # whatever it was, the owners must learn that this archive is not known to be good
+        error = str(e) if isinstance(e, BackupError | vault.VaultError) else type(e).__name__
+    detail = error or f"{len(manifest['rows'])} tables, {sum(manifest['rows'].values())} rows, {len(manifest['files'])} files" + (f". {remark}" if remark else "")
     with session_scope() as db:
         run = db.scalar(select(BackupRun).where(BackupRun.file_name == file.name).order_by(BackupRun.started_at.desc()).limit(1))
         if run:
@@ -397,13 +438,15 @@ def restore(file: Path, replace: bool = False) -> dict:
     working = make_url(s.database_url.get_secret_value()).database
     fresh, kept = f"{working}_restored_{stamp}", f"{working}_before_{stamp}"
     files, old_files = s.storage_dir.with_name(f"{s.storage_dir.name}_restored_{stamp}"), s.storage_dir.with_name(f"{s.storage_dir.name}_before_{stamp}")
-    with tempfile.TemporaryDirectory(dir=file.parent, prefix="restoring-") as tmp:
+    s.backup_dir.mkdir(parents=True, exist_ok=True)
+    # Not beside the archive: that may be a USB stick, and what is unpacked is not encrypted.
+    with tempfile.TemporaryDirectory(dir=s.backup_dir, prefix="restoring-") as tmp:
         manifest = unpack(file, Path(tmp))
-        _restore_into(fresh, Path(tmp), manifest)
+        remark = _restore_into(fresh, Path(tmp), manifest)
         (Path(tmp) / "files").mkdir(exist_ok=True)
         shutil.move(Path(tmp) / "files", files)
     if not replace:
-        return {"database": fresh, "files": str(files), "manifest": manifest}
+        return {"database": fresh, "files": str(files), "attention": remark, "manifest": manifest}
     engine().dispose()
     with _admin("postgres") as c:
         if n := c.scalar(text("select count(*) from pg_stat_activity where datname = :d and backend_type = 'client backend'"), {"d": working}):
@@ -415,7 +458,7 @@ def restore(file: Path, replace: bool = False) -> dict:
     if s.storage_dir.exists():
         s.storage_dir.rename(old_files)
     files.rename(s.storage_dir)
-    return {"database": working, "files": str(s.storage_dir), "kept_database": kept if exists else None, "kept_files": str(old_files) if old_files.exists() else None, "manifest": manifest}
+    return {"database": working, "files": str(s.storage_dir), "attention": remark, "kept_database": kept if exists else None, "kept_files": str(old_files) if old_files.exists() else None, "manifest": manifest}
 
 
 # ——— schedule and state
@@ -427,13 +470,28 @@ def auto() -> Path | None:
     s = settings()
     if not s.backup_hours:
         return None
+    with _alone():
+        _clear()
     with session_scope() as db:
         good = last_good(db)
-        if good and good.started_at > datetime.now(UTC) - timedelta(hours=s.backup_hours):
-            return None
-    file = create(automatic=True)
+        fresh = good is not None and good.started_at > datetime.now(UTC) - timedelta(hours=s.backup_hours)
+        waiting = s.backup_dir / good.file_name if fresh and good.checked_at is None and good.file_name else None
+    if fresh and not (waiting and waiting.exists()):
+        return None
+    file = waiting or create(automatic=True)  # an archive whose check was cut off is checked now
     check(file)
+    _rotate(file)
     return file
+
+
+def _rotate(checked: Path) -> None:
+    """Old automatic archives go only after a newer one has been restored for a trial. While checks fail, everything stays."""
+    s = settings()
+    for folder in filter(None, (s.backup_dir, s.backup_copy_dir)):
+        if (folder / checked.name).exists():
+            for old in sorted(folder.glob("atlas-auto-*.atlasbak"))[:-s.backup_keep]:
+                if old.name != checked.name:
+                    old.unlink()
 
 
 def state(db) -> dict:

@@ -489,8 +489,11 @@ def _next_version(ctx: Ctx, d: Dataset) -> DatasetVersion:
     d.active_version_id = fresh.id
     ctx.db.flush()
     if ctx.db.scalar(select(ScenarioVersion.id).join(Scenario, Scenario.id == ScenarioVersion.scenario_id).where(Scenario.workspace_id == ctx.workspace.id, ScenarioVersion.baseline[str(d.id)].astext == str(old.id)).limit(1)):
-        ctx.db.execute(text("""insert into features(id, version_id, category, kind, name, source_ref, props, origin, geom, created_at, created_by)
-            select gen_random_uuid(), :old, category, kind, name, source_ref, props, origin, geom, created_at, created_by from features where version_id = :new"""), {"new": fresh.id, "old": old.id})
+        ctx.db.execute(text("""insert into features(id, copied_from, version_id, category, kind, name, source_ref, props, origin, geom, created_at, created_by)
+            select gen_random_uuid(), id, :old, category, kind, name, source_ref, props, origin, geom, created_at, created_by from features where version_id = :new"""), {"new": fresh.id, "old": old.id})
+        # The objects went on to the new version with their ids, the copies stay: saved scenarios built on the old version now mean the copies.
+        ctx.db.execute(text("""update scenario_changes c set target_ref = f.id from features f, scenario_versions v
+            where f.version_id = :old and f.copied_from = c.target_ref and v.id = c.version_id and v.baseline ->> :d = :o"""), {"old": old.id, "d": str(d.id), "o": str(old.id)})
     else:
         ctx.db.delete(old)
         ctx.db.flush()

@@ -9,7 +9,7 @@ Model (documented for users in texts.py, method "network"):
 """
 import threading
 from collections import OrderedDict
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import numpy as np
 import shapely
@@ -232,7 +232,8 @@ def load(db: Session, state: State) -> Network:
     versions, scenario = fingerprint(db, state, ("road", "path"))
     draft = scenario is not None and state.scenario_version.saved_at is None
     key = (state.ws.id, versions, scenario)
-    table_rows = materialize(db, state, "eff_net", ["road", "path"])
+    # Without the scenario when it does not touch the streets: a street added to the draft at this very moment must not get into the shared network.
+    table_rows = materialize(db, state if scenario else replace(state, scenario_version=None), "eff_net", ["road", "path"])
     if not draft:
         with _lock:
             if key in _cache:

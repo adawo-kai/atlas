@@ -10,6 +10,7 @@ from sqlalchemy import delete, func, select, text
 from sqlalchemy.orm import Session
 
 from .errors import AtlasError
+from .geo.effective import follow_objects
 from .models import Dataset, DatasetVersion, QualityIssue, QualityReport, Workspace
 
 RULES = "1"  # raised when the rules change, because then two reports cannot be compared
@@ -76,7 +77,10 @@ def _source(ds: Dataset, v: DatasetVersion) -> dict[str, tuple[int, str | None]]
 
 
 def check(db: Session, ws: Workspace, report: QualityReport, progress=lambda step, pct: None) -> None:
-    ds, v = db.get(Dataset, report.dataset_id), db.get(DatasetVersion, report.version_id)
+    ds = db.get(Dataset, report.dataset_id)
+    # A version of drawn objects is replaced with every drawing. A check that waited meanwhile looks at the present one.
+    v = db.get(DatasetVersion, report.version_id or ds.active_version_id)
+    report.version_id, report.version_number = v.id, v.number
     args = {"v": v.id, "ws": ws.id, "srid": ws.metric_srid}
     total = db.scalar(text("select count(*) from features where version_id = :v"), args)
     db.execute(text("create temp table if not exists q_found (code text, feature_id uuid, detail text) on commit drop"))
@@ -113,9 +117,9 @@ def check(db: Session, ws: Workspace, report: QualityReport, progress=lambda ste
 def fix(db: Session, ws: Workspace, report: QualityReport, codes: list[str], user_id: uuid.UUID | None, progress=lambda step, pct: None) -> tuple[DatasetVersion, dict]:
     """Write a corrected copy of the version as the next version of the dataset and make it the active one."""
     ds = db.scalar(select(Dataset).where(Dataset.id == report.dataset_id).with_for_update())
-    old = db.get(DatasetVersion, report.version_id)
-    if ds.active_version_id != old.id:
+    if ds.active_version_id != report.version_id:
         raise AtlasError("report_outdated", "The dataset has another active version now. Check it again.", 409)
+    old = db.get(DatasetVersion, report.version_id)
     args = {"v": old.id, "ws": ws.id, "srid": ws.metric_srid}
     progress("finding", 10)
     drop = [SQL[c] for c in ("empty_geometry", "same_geometry", "outside_workspace") if c in codes]
@@ -142,14 +146,15 @@ def fix(db: Session, ws: Workspace, report: QualityReport, codes: list[str], use
     db.add(new)
     db.flush()
     progress("writing", 30)
-    new.feature_count = db.execute(text(f"""insert into features(id, version_id, category, kind, name, source_ref, props, origin, geom, created_at, created_by)
-        select gen_random_uuid(), :n, f.category, f.kind, {name}, f.source_ref, f.props, f.origin, {geom}, f.created_at, f.created_by from features f where f.version_id = :v and not exists (select 1 from q_drop d where d.id = f.id)"""),
+    new.feature_count = db.execute(text(f"""insert into features(id, copied_from, version_id, category, kind, name, source_ref, props, origin, geom, created_at, created_by)
+        select gen_random_uuid(), f.id, :n, f.category, f.kind, {name}, f.source_ref, f.props, f.origin, {geom}, f.created_at, f.created_by from features f where f.version_id = :v and not exists (select 1 from q_drop d where d.id = f.id)"""),
                                    args | {"n": new.id}).rowcount
     new.geometry_types = [{"type": t, "count": n} for t, n in db.execute(text("select replace(initcap(replace(replace(GeometryType(geom), 'MULTI', 'multi '), 'LINESTRING', 'line string')), ' ', ''), count(*) from features where version_id = :n group by 1 order by 2 desc"), {"n": new.id})]
     box = db.execute(text("select ST_XMin(e), ST_YMin(e), ST_XMax(e), ST_YMax(e) from (select ST_Extent(geom) as e from features where version_id = :n) x"), {"n": new.id}).one()
     new.bbox = [round(x, 7) for x in box]
     ds.active_version_id = new.id
     db.flush()
+    follow_objects(db, ws, old.id, new.id)
     db.execute(text("analyze features"))
     return new, new.corrections
 
@@ -157,7 +162,7 @@ def fix(db: Session, ws: Workspace, report: QualityReport, codes: list[str], use
 def request(db: Session, ws: Workspace, ds: Dataset, user_id: uuid.UUID | None) -> QualityReport:
     """A report that waits for the worker."""
     from .jobs import enqueue
-    r = QualityReport(workspace_id=ws.id, dataset_id=ds.id, version_id=ds.active_version_id, created_by=user_id)
+    r = QualityReport(workspace_id=ws.id, dataset_id=ds.id, version_id=ds.active_version_id, version_number=db.get(DatasetVersion, ds.active_version_id).number, created_by=user_id)
     db.add(r)
     db.flush()
     old = select(QualityReport.id).where(QualityReport.dataset_id == ds.id, QualityReport.status.in_(("succeeded", "failed"))).order_by(QualityReport.created_at.desc()).offset(HISTORY)

@@ -138,3 +138,32 @@ def test_the_history_of_checks_does_not_grow_for_ever(db, city):
     quality.request(db, city, ds, None)
     assert db.scalar(select(func.count()).select_from(QualityReport).where(QualityReport.dataset_id == ds.id)) == quality.HISTORY + 1
     assert db.scalar(select(func.count()).select_from(DatasetVersion).where(DatasetVersion.dataset_id == ds.id)) == 1
+
+
+def test_checks_of_drawn_objects_stay_after_the_next_drawing(team):
+    p, q = team.owner, f"{team.base}/quality"
+    draw = lambda x: p.post(f"{team.base}/features", {"category": "building", "name": "Drawn", "geometry": shapely.geometry.mapping(ll(square(x, 810, 20)))})  # noqa: E731
+    d = draw(810)["dataset"]["id"]
+    p.post(q, {"dataset_ids": [d]}, 202)
+    run_pending_jobs(("quality",))
+    row = next(x for x in p.get(q)["items"] if x["id"] == d)
+    draw(850)
+    after = next(x for x in p.get(q)["items"] if x["id"] == d)
+    assert after["report"]["id"] == row["report"]["id"] and after["outdated"]
+    full = p.get(f"{q}/{row['report']['id']}")
+    assert full["outdated"] and full["version"] == 2 and p.http.get(f"/api/v1{q}/{row['report']['id']}/export").status_code == 200
+    # A check that waits while somebody draws looks at the present objects.
+    p.post(q, {"dataset_ids": [d]}, 202)
+    draw(890)
+    run_pending_jobs(("quality",))
+    now = next(x for x in p.get(q)["items"] if x["id"] == d)
+    assert now["report"]["status"] == "succeeded" and now["report"]["objects"] == 3 and not now["outdated"]
+
+
+def test_a_question_does_not_wait_for_large_checks(db, city, monkeypatch):
+    from atlas.reports import dataquality
+    monkeypatch.setattr(dataquality, "AT_ONCE", 1)
+    for _ in range(2):
+        assert dataquality.current(db, city, None, wait=False) == []
+    assert db.scalar(select(func.count()).select_from(QualityReport).where(QualityReport.workspace_id == city.id, QualityReport.status == "queued")) == 1  # asked for once
+    assert len(dataquality.current(db, city, None)) == 1

@@ -51,10 +51,11 @@ services:
       <<: *env
       ATLAS_BACKUP_KEY: ${ATLAS_BACKUP_KEY:?set it in .env, see docs/deployment.md}
       ATLAS_BACKUP_DIR: /app/backups
+      ATLAS_BACKUP_COPY_DIR: ${ATLAS_BACKUP_COPY_DIR:+/app/backup-copy}  # the folder of the host that .env names; the user of the container must be able to write there
       ATLAS_BACKUP_HOURS: ${ATLAS_BACKUP_HOURS:-24}
       ATLAS_BACKUP_KEEP: ${ATLAS_BACKUP_KEEP:-14}
       ATLAS_DB_ADMIN_URL: postgresql+psycopg://atlas_admin:${ATLAS_DB_ADMIN_PASSWORD:?set it in .env}@db:5432/postgres
-    volumes: [storage:/app/storage, backups:/app/backups]
+    volumes: [storage:/app/storage, backups:/app/backups, "${ATLAS_BACKUP_COPY_DIR:-backup-copy}:/app/backup-copy"]
     depends_on: { migrate: { condition: service_completed_successfully } }
     networks: [inside]
   web:
@@ -70,4 +71,4 @@ services:
 
 networks:
   inside: { ipam: { config: [{ subnet: 10.77.0.0/24 }] } }
-volumes: { db: {}, storage: {}, backups: {} }
+volumes: { db: {}, storage: {}, backups: {}, backup-copy: {} }

@@ -187,7 +187,8 @@ class QualityReport(Base):
     id: Mapped[uuid.UUID] = pk()
     workspace_id: Mapped[uuid.UUID] = fk("workspaces.id")
     dataset_id: Mapped[uuid.UUID] = fk("datasets.id", index=False)
-    version_id: Mapped[uuid.UUID] = fk("dataset_versions.id")
+    version_id: Mapped[uuid.UUID | None] = fk("dataset_versions.id", "SET NULL")  # empty when a version of drawn objects was replaced
+    version_number: Mapped[int | None] = mapped_column(Integer)
     job_id: Mapped[uuid.UUID | None] = fk("jobs.id", "SET NULL")
     status: Mapped[str] = mapped_column(String(12), default="queued")
     rules: Mapped[str | None] = mapped_column(String(12))
@@ -218,6 +219,7 @@ class Feature(Base):
         Index("ix_features_geom", "geom", postgresql_using="gist"),
         Index("ix_features_version_category", "version_id", "category"),
         Index("ix_features_name_trgm", "name", postgresql_using="gin", postgresql_ops={"name": "gin_trgm_ops"}),
+        Index("ix_features_copied_from", "copied_from", postgresql_where=text("copied_from is not null")),
         CheckConstraint(one_of("category", CATEGORIES), name="ck_feature_category"),
         CheckConstraint("ST_IsValid(geom)", name="ck_feature_valid"),
     )
@@ -229,6 +231,7 @@ class Feature(Base):
     source_ref: Mapped[str | None] = mapped_column(String(120), index=True)  # stable id in the source, e.g. "way/123"
     props: Mapped[dict] = mapped_column(default=dict)
     origin: Mapped[str] = mapped_column(String(12), default="imported")
+    copied_from: Mapped[uuid.UUID | None]  # the same object in the version that this one was corrected or copied from
     geom = mapped_column(Geometry("GEOMETRY", 4326, spatial_index=False), nullable=False)
     created_at: Mapped[datetime] = mapped_column(server_default=func.now())
     created_by: Mapped[uuid.UUID | None] = fk("users.id", "SET NULL", index=False)
@@ -368,6 +371,7 @@ class ScenarioChange(Base):
         CheckConstraint("op = 'remove' or geom is not null", name="ck_change_geom"),
         CheckConstraint("geom is null or ST_IsValid(geom)", name="ck_change_valid"),
         UniqueConstraint("version_id", "key", name="uq_change_key"),
+        Index("uq_change_target", "version_id", "target_ref", unique=True, postgresql_where=text("target_ref is not null")),  # one change for one object
     )
     id: Mapped[uuid.UUID] = pk()
     version_id: Mapped[uuid.UUID] = fk("scenario_versions.id")
@@ -401,6 +405,7 @@ class ScenarioEvent(Base):
     after: Mapped[dict | None]
     data: Mapped[dict] = mapped_column(default=dict)
     undone: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("false"))
+    closed: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("false"))  # undone, and then something else was done: no way back to it
     created_at: Mapped[datetime] = mapped_column(server_default=func.now())
 
 

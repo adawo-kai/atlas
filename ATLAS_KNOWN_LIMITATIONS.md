@@ -9,7 +9,7 @@ Read this before relying on a result or opening ATLAS to other people.
 - **Claude as the language model.** The code follows the documentation and is tested with a stand-in. No real request was made, because no key was available. Quality and cost of answers are unknown.
 - **Load.** Measured by one person on one computer. Many people at once, a city of a million objects and long operation were not tested.
 - **Browsers.** Tested in Chrome only.
-- **Security.** Reviewed by an AI reviewer, its seven findings were fixed, see [ATLAS_TEST_STATUS.md](ATLAS_TEST_STATUS.md). There was no independent professional penetration test.
+- **Security.** Reviewed by an AI reviewer, its seven findings were fixed, see [ATLAS_TEST_STATUS.md](ATLAS_TEST_STATUS.md); the code of mission 02 was reviewed again, twelve findings were fixed, see [ATLAS_MISSION_02_TESTS.md](ATLAS_MISSION_02_TESTS.md). There was no independent professional penetration test.
 
 ## Data
 

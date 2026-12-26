@@ -156,3 +156,10 @@ def test_a_request_from_another_site_is_refused_and_recorded(team):
     with new_session() as db:
         assert db.scalar(text("select count(*) from system_events where kind = 'refused_cross_site'")) >= 1
     assert team.owner.get(f"{team.base}/scenarios")["items"] == []
+
+
+def test_strangers_cannot_push_sign_ins_out_of_the_record(monkeypatch):
+    from atlas import events
+    monkeypatch.setattr(events, "_minute", {True: [0, 0], False: [0, 0]})
+    assert sum(events._room(True) for _ in range(500)) == events.STRANGERS_PER_MINUTE
+    assert events._room(False)

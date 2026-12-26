@@ -14,11 +14,12 @@ from fastapi import APIRouter
 from geoalchemy2.shape import from_shape, to_shape
 from pydantic import Field, field_validator, model_validator
 from sqlalchemy import func, select, text
+from sqlalchemy import update as update_rows
 
 from ..access import WS, Ctx
 from ..analytics.core import check_geometry
 from ..errors import AtlasError, not_found
-from ..geo.effective import load_state, stale_targets
+from ..geo.effective import load_state, rebase, stale_targets
 from ..models import SCENARIO_STATUS, Dataset, DatasetVersion, Feature, Scenario, ScenarioChange, ScenarioEvent, ScenarioVersion, User
 from .common import Body, Limit, Offset, Patch, Text, Title, edits, iso, merge, page
 from .maps import Category, measures
@@ -184,10 +185,13 @@ def _draft(ctx: Ctx, s: Scenario) -> ScenarioVersion:
     ctx.db.add(v)
     ctx.db.flush()
     _copy_changes(ctx, last.id, v.id)
+    rebase(ctx.db, ctx.workspace, last, v)
     return v
 
 
 def _event(ctx: Ctx, s: Scenario, v: ScenarioVersion | None, action: str, key: uuid.UUID | None = None, before: dict | None = None, after: dict | None = None, **data) -> None:
+    if v and action in UNDOABLE:  # a new step closes the way to what this person has undone before
+        ctx.db.execute(update_rows(ScenarioEvent).where(ScenarioEvent.version_id == v.id, ScenarioEvent.user_id == ctx.user.id, ScenarioEvent.undone).values(closed=True))
     ctx.db.add(ScenarioEvent(scenario_id=s.id, version_id=v.id if v else None, user_id=ctx.user.id, action=action, key=key, before=_plain(before), after=_plain(after), data=data))
     s.revision += 1
     s.updated_at = datetime.now(UTC)
@@ -364,6 +368,7 @@ def duplicate(scenario_id: uuid.UUID, body: Copy, ctx: WS("scenario.edit")):
     ctx.db.add(v)
     ctx.db.flush()
     _copy_changes(ctx, source.id, v.id)
+    rebase(ctx.db, ctx.workspace, source, v)
     _event(ctx, copy, v, "copied", source=s.name, version=source.number)
     ctx.audit("scenario.duplicated", copy, name=copy.name, source=s.name)
     return _summary(ctx, copy, _versions(ctx, copy.id))
@@ -395,6 +400,7 @@ def restore(scenario_id: uuid.UUID, version_id: uuid.UUID, ctx: WS("scenario.edi
     d = _draft(ctx, s)
     before = _all(ctx, d)
     _put_all(ctx, d, _all(ctx, source))
+    rebase(ctx.db, ctx.workspace, source, d)
     _event(ctx, s, d, "restored", before={"all": before}, after={"all": _all(ctx, d)}, version=source.number)
     ctx.audit("scenario.restored", s, name=s.name, version=source.number)
     return read(scenario_id, ctx)
@@ -436,7 +442,7 @@ def _put_all(ctx: Ctx, v: ScenarioVersion, snaps: dict) -> None:
 
 
 def _own(ctx: Ctx, v: ScenarioVersion):
-    return select(ScenarioEvent).where(ScenarioEvent.version_id == v.id, ScenarioEvent.user_id == ctx.user.id, ScenarioEvent.action.in_(UNDOABLE))
+    return select(ScenarioEvent).where(ScenarioEvent.version_id == v.id, ScenarioEvent.user_id == ctx.user.id, ScenarioEvent.action.in_(UNDOABLE), ~ScenarioEvent.closed)
 
 
 def _last_done(ctx: Ctx, v: ScenarioVersion) -> ScenarioEvent | None:
@@ -446,8 +452,7 @@ def _last_done(ctx: Ctx, v: ScenarioVersion) -> ScenarioEvent | None:
 def _first_undone(ctx: Ctx, v: ScenarioVersion) -> ScenarioEvent | None:
     if v.saved_at:
         return None
-    done = _last_done(ctx, v)  # a new change after an undo closes the way forward
-    return ctx.db.scalar(_own(ctx, v).where(ScenarioEvent.undone, ScenarioEvent.id > (done.id if done else 0)).order_by(ScenarioEvent.id).limit(1))
+    return ctx.db.scalar(_own(ctx, v).where(ScenarioEvent.undone).order_by(ScenarioEvent.id).limit(1))
 
 
 def _step(ctx: Ctx, scenario_id: uuid.UUID, seen: int | None, back: bool) -> dict:
@@ -459,8 +464,10 @@ def _step(ctx: Ctx, scenario_id: uuid.UUID, seen: int | None, back: bool) -> dic
         raise AtlasError("nothing_to_undo" if back else "nothing_to_redo", "There is nothing to undo" if back else "There is nothing to redo", 409)
     here, there = (e.after, e.before) if back else (e.before, e.after)
     if e.key:
-        now = _all(ctx, v).get(str(e.key))
-        if now != here:
+        draft = _all(ctx, v)
+        # While this change was away, somebody may have changed the same object in another one.
+        taken = there and there["target"] and any(c["target"] == there["target"] for k, c in draft.items() if k != str(e.key))
+        if draft.get(str(e.key)) != here or taken:
             raise AtlasError("undo_conflict", "Somebody else has changed this object after you", 409)
         _put(ctx, v, e.key, there)
     else:

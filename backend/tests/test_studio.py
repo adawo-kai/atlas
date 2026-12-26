@@ -1,5 +1,6 @@
 """Scenario Studio and Layer Manager: several people at once, history, undo, comparison, saved settings."""
 import threading
+import uuid
 
 import pytest
 import shapely
@@ -221,3 +222,119 @@ def test_layer_sets(team):
     p.call("PATCH", f"{base}/layer-sets/{copy['id']}", 409, json={"name": "Again", "revision": copy["revision"]})
     p.call("DELETE", f"{base}/layer-sets/{copy['id']}", 204)
     assert [x["name"] for x in p.get(f"{base}/layer-sets")["items"]] == ["As it was"]
+
+
+def a_building(p, team):
+    return next(x for x in p.get(f"{team.base}/datasets/{p.get(f'{team.base}/datasets')['items'][0]['id']}/features?limit=200")["items"] if x["category"] == "building")
+
+
+def modified(p, base, target, name):
+    return p.post(f"{base}/changes", {"op": "modify", "target_id": target, "category": "building", "name": name, "geometry": geo(810, 810)})["change"]
+
+
+def test_one_object_never_has_two_changes(studio):
+    team, base, _ = studio
+    ann, bob = team.owner, team.join("editor")
+    t = a_building(ann, team)["id"]
+    modified(ann, base, t, "First")
+    ann.post(f"{base}/undo", {}, 200)
+    modified(ann, base, t, "Second")
+    ann.post(f"{base}/undo", {}, 200)
+    back = ann.post(f"{base}/redo", {}, 200)
+    assert [c["name"] for c in back["current"]["changes"]] == ["Second"] and back["redo"] is None  # not the discarded first one
+    assert code(ann.post(f"{base}/redo", {}, 409)) == "nothing_to_redo"
+    # Ann takes her change back, Bob changes the same object, Ann wants hers again.
+    ann.call("DELETE", f"{base}/changes/{back['current']['changes'][0]['id']}", 204)
+    modified(bob, base, t, "Bobs")
+    assert code(ann.post(f"{base}/undo", {}, 409)) == "undo_conflict"
+    assert [c["name"] for c in ann.get(base)["current"]["changes"]] == ["Bobs"]
+
+
+def test_a_discarded_step_does_not_come_back(studio):
+    team, base, _ = studio
+    p = team.owner
+    c = house(p, base)
+    for name in ("One", "Two"):
+        p.call("PATCH", f"{base}/changes/{c['id']}", json={"name": name})
+        p.post(f"{base}/undo", {}, 200)
+    out = p.post(f"{base}/redo", {}, 200)
+    assert out["current"]["changes"][0]["name"] == "Two" and out["redo"] is None
+
+
+def test_drafts_follow_a_correction_and_the_way_back(studio):
+    from sqlalchemy import text
+
+    from atlas.db import new_session
+    from atlas.geo.effective import load_state, materialize
+    from atlas.jobs import run_pending_jobs
+    from atlas.models import Workspace
+    team, base, s = studio
+    p = team.owner
+    d = p.get(f"{team.base}/datasets")["items"][0]["id"]
+    with new_session() as db:
+        db.execute(text("update features set name = '  Two   spaces ' where id = (select id from features where version_id = (select active_version_id from datasets where id = :d) and category = 'park' limit 1)"), {"d": d})
+        db.commit()
+    t = a_building(p, team)["id"]
+    modified(p, base, t, "Taller")
+    saved = p.post(f"{base}/save", {"note": "one"}, 200)["versions"][0]["id"]
+    p.call("PATCH", f"{base}/changes/{p.get(base)['current']['changes'][0]['id']}", json={"name": "Tallest"})
+    other = p.post(f"{team.base}/scenarios", {"name": "Second"})["id"]
+    modified(p, f"{team.base}/scenarios/{other}", t, "Lower")
+    p.post(f"{team.base}/scenarios/{other}/undo", {}, 200)
+
+    def buildings(version):
+        with new_session() as db:
+            ws = db.get(Workspace, uuid.UUID(team.ws))
+            return materialize(db, load_state(db, ws, version and uuid.UUID(version)), "eff_t", ["building"])
+    n = buildings(None)
+    old = p.get(f"{team.base}/datasets/{d}")["versions"][0]["id"]
+    p.post(f"{team.base}/quality", {}, 202)
+    run_pending_jobs(("quality",))
+    report = p.get(f"{team.base}/quality")["items"][0]["report"]["id"]
+    p.post(f"{team.base}/quality/{report}/correct", {"codes": ["untidy_name"]}, 202)
+    run_pending_jobs(("correction", "quality"))
+    now = p.get(base)["current"]
+    assert now["missing_targets"] == 0 and now["changes"][0]["target_id"] != t and buildings(now["id"]) == n == buildings(saved)
+    assert p.get(f"{base}/versions/{saved}")["missing_targets"] == 0  # it keeps the data it was built on
+    # What was undone before the correction can still be done again, and a draft from the old saved version finds the present objects.
+    again = p.post(f"{team.base}/scenarios/{other}/redo", {}, 200)["current"]
+    assert again["missing_targets"] == 0 and buildings(again["id"]) == n
+    assert p.post(f"{base}/restore/{saved}", {}, 200)["current"]["missing_targets"] == 0
+    copy = p.post(f"{base}/duplicate", {"name": "Copy", "version_id": saved})["id"]
+    assert p.get(f"{team.base}/scenarios/{copy}")["current"]["missing_targets"] == 0
+    # The way back: the drafts return with the data, and the same correction is not made twice.
+    p.post(f"{team.base}/datasets/{d}/activate", {"version_id": old}, 200)
+    now = p.get(base)["current"]
+    assert now["missing_targets"] == 0 and now["changes"][0]["target_id"] == t and buildings(now["id"]) == n
+    assert code(p.post(f"{team.base}/quality/{report}/correct", {"codes": ["untidy_name"]}, 409)) == "correction_exists"
+
+
+def test_a_change_without_its_object_counts_nothing(studio):
+    from sqlalchemy import text
+
+    from atlas.db import new_session
+    from atlas.geo.effective import load_state, materialize
+    from atlas.models import Workspace
+    team, base, _ = studio
+    p = team.owner
+    modified(p, base, a_building(p, team)["id"], "Taller")
+    v = uuid.UUID(p.get(base)["current"]["id"])
+    with new_session() as db:
+        ws = db.get(Workspace, uuid.UUID(team.ws))
+        n = materialize(db, load_state(db, ws), "eff_a", ["building"])
+        db.execute(text("update scenario_changes set target_ref = gen_random_uuid() where version_id = :v"), {"v": v})  # as after an import of other data
+        assert materialize(db, load_state(db, ws, v), "eff_b", ["building"]) == n
+
+
+def test_a_saved_scenario_keeps_its_drawn_object(studio):
+    team, base, _ = studio
+    p = team.owner
+    f = p.post(f"{team.base}/features", {"category": "building", "name": "Drawn", "geometry": geo(810, 810)})["id"]
+    p.post(f"{base}/changes", {"op": "remove", "target_id": f})
+    saved = p.post(f"{base}/save", {"note": "one"}, 200)["versions"][0]["id"]
+    for x in (850, 890):
+        p.post(f"{team.base}/features", {"category": "building", "name": "More", "geometry": geo(x, 810)})
+    old = p.get(f"{base}/versions/{saved}")
+    assert old["missing_targets"] == 0 and old["changes"][0]["target_id"] != f
+    draft = p.post(f"{base}/restore/{saved}", {}, 200)["current"]
+    assert draft["missing_targets"] == 0 and draft["changes"][0]["target_id"] == f

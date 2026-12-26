@@ -14,6 +14,7 @@ from .. import jobs, ratelimit, storage
 from ..access import WS, Ctx
 from ..config import settings
 from ..errors import AtlasError, not_found
+from ..geo.effective import follow_objects
 from ..models import CATEGORIES, Dataset, DatasetVersion, Feature, ImportError_, Job, User
 from .common import Body, Limit, Offset, Patch, Text, Title, Url, edits, iso, page
 
@@ -160,7 +161,10 @@ def activate(dataset_id: uuid.UUID, body: Activate, ctx: WS("data.edit")):
     v = ctx.db.get(DatasetVersion, body.version_id)
     if not v or v.dataset_id != d.id:
         raise not_found("Version")
-    d.active_version_id = v.id
+    before, d.active_version_id = d.active_version_id, v.id
+    ctx.db.flush()
+    if before:
+        follow_objects(ctx.db, ctx.workspace, before, v.id)
     ctx.audit("dataset.version_activated", d, name=d.name, version=v.number)
     ctx.db.flush()
     return dataset(dataset_id, ctx)

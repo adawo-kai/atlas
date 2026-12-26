@@ -236,8 +236,10 @@ def changes_over_time(ctx: ToolContext, a: ChangeArgs) -> dict:
 
 def data_quality(ctx: ToolContext, _: NoArgs) -> dict:
     """The checks of the Data Quality Center for every dataset in use. They do not compare the data with the ground."""
-    rows = dataquality.current(ctx.db, ctx.ws, ctx.user_id)
-    return {"datasets": [{"dataset_id": r["dataset_id"], "dataset": r["name"], "date": r["observed_on"], "provider": r["provider"], "objects": r["features_used"], "without_remarks": r["clean"], "errors": r["errors"], "warnings": r["warnings"],
+    # A question is answered in a web request, so it does not wait for checks of large datasets. An agent works in the worker and does.
+    rows = dataquality.current(ctx.db, ctx.ws, ctx.user_id, wait=ctx.job_id is not None)
+    total = ctx.db.scalar(select(func.count()).select_from(Dataset).where(Dataset.workspace_id == ctx.ws.id, Dataset.active_version_id.is_not(None)))
+    return {"being_checked": total - len(rows), "datasets": [{"dataset_id": r["dataset_id"], "dataset": r["name"], "date": r["observed_on"], "provider": r["provider"], "objects": r["features_used"], "without_remarks": r["clean"], "errors": r["errors"], "warnings": r["warnings"],
                           "issues": [{**x, "meaning": texts.quality(x["code"], ctx.lang)["title"]} for x in r["issues"]]} for r in rows],
             "ready_sentences": dataquality.summary(rows, ctx.lang) if rows else [], "limitations": dataquality.limitations(ctx.lang),
             "sources": [{"dataset_id": r["dataset_id"], "dataset": r["name"], "provider": r["provider"], "date": r["observed_on"]} for r in rows],

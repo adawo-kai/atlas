@@ -2,7 +2,7 @@
 from functools import lru_cache
 from pathlib import Path
 
-from pydantic import SecretStr, model_validator
+from pydantic import SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -51,6 +51,11 @@ class Settings(BaseSettings):
     @property
     def is_production(self) -> bool:
         return self.env == "production"
+
+    @field_validator("backup_copy_dir", "pg_bin", mode="before")
+    @classmethod
+    def _nowhere(cls, value):
+        return value or None  # an empty line would otherwise mean the current folder
 
     @model_validator(mode="after")
     def _production_is_strict(self):

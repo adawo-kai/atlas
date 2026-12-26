@@ -2,7 +2,8 @@
 
 A stored value looks like v1.<key id>.<nonce and ciphertext>. It is bound to its owner, so a value moved to another row does not open.
 ATLAS_SECRET_KEYS holds one or more keys: the first one closes, all of them open. To change the key put the new one in front, run
-"python -m atlas.admin rotate-secrets", then remove the old one.
+"python -m atlas.admin rotate-secrets", then remove the old one. Keep the old key as long as the archives made
+before: without it their data is restored, but the people in them must set two-step sign-in up again.
 """
 import base64
 import hashlib

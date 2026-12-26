@@ -161,7 +161,10 @@ def _local(ctx: tools.ToolContext, question: str, lang: str, run_tool) -> tuple[
         lead = _t(lang, "Modeled result under the selected assumptions. ", "Модельный результат при выбранных допущениях. ") if plan.intent in ("scenario", "plans") else ""
         return lead + " ".join(c["text"] for c in claims(ctx.runs[-1], lang)), plan.intent
     if plan.intent == "quality":
-        return " ".join([*out["ready_sentences"], out["limitations"][0]]) or _t(lang, "There is no data yet.", "Данных пока нет."), plan.intent
+        if not out["datasets"] and not out["being_checked"]:
+            return _t(lang, "There is no data yet.", "Данных пока нет."), plan.intent
+        waiting = [_t(lang, f"Datasets that are being checked right now: {out['being_checked']}. Ask again in a minute.", f"Сейчас проверяется наборов: {out['being_checked']}. Спросите ещё раз через минуту.")] if out["being_checked"] else []
+        return " ".join([*out["ready_sentences"], *waiting, out["limitations"][0]]), plan.intent
     if plan.intent == "datasets":
         lines = [f"{d['name']}: {texts.number(d['objects'], lang)} ({d['date'] or '—'})" for d in out["datasets"]]
         return _t(lang, "Datasets in this workspace: ", "Наборы данных в этой области: ") + ("; ".join(lines) or "—") + ".", plan.intent

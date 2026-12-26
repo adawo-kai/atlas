@@ -20,7 +20,7 @@ pytestmark = pytest.mark.xdist_group("backup")  # one after another: only one ba
 @pytest.fixture
 def place(tmp_path, monkeypatch):
     s = settings()
-    for name, value in {"backup_dir": tmp_path / "archives", "backup_copy_dir": tmp_path / "second", "storage_dir": tmp_path / "storage"}.items():
+    for name, value in {"backup_dir": tmp_path / "archives", "backup_copy_dir": tmp_path / "second", "storage_dir": tmp_path / "storage", "backup_hours": 24}.items():
         monkeypatch.setattr(s, name, value)
     if not s.db_admin_password.get_secret_value():
         pytest.skip("no administrator password of the database")
@@ -118,7 +118,10 @@ def test_only_automatic_archives_are_rotated(place, monkeypatch):
     folder.mkdir()
     for name in ("atlas-auto-20200101-000000.atlasbak", "atlas-20200101-000000.atlasbak", "atlas-20200101-000000.dump"):
         (folder / name).write_bytes(b"x")
-    made = backup.create(automatic=True)
+    with new_session() as db:
+        db.query(backup.BackupRun).delete()
+        db.commit()
+    made = backup.auto()
     assert {p.name for p in folder.iterdir()} == {made.name, "atlas-20200101-000000.atlasbak", "atlas-20200101-000000.dump"}
 
 
@@ -137,3 +140,58 @@ def test_old_records_are_removed_but_never_the_last_good_one():
         assert sorted((r.status, r.file_name) for r in db.query(BackupRun)) == [("failed", None), ("succeeded", "kept")]
         db.query(BackupRun).delete()
         db.commit()
+
+
+def test_a_lost_key_of_two_step_does_not_keep_the_data_back(place, monkeypatch):
+    p = Person()
+    secret = p.post("/auth/two-step", {"password": p.password}, 200)["secret"]
+    p.post("/auth/two-step/confirm", {"code": twofactor.code_at(secret, _step())}, 200)
+    file = backup.create()
+    monkeypatch.setattr(settings(), "secret_keys", SecretStr(vault.new_key()))
+    out = backup.check(file)
+    assert "does not open" in out["detail"] and "reset-two-step" in out["detail"]
+    before = _databases()
+    result = backup.restore(file)
+    assert "does not open" in result["attention"] and result["database"].startswith("atlas_test_restored_")
+    with backup._admin("postgres") as c:
+        c.execute(text(f'drop database "{result["database"]}"'))
+    assert _databases() == before
+
+
+def test_old_archives_stay_while_checks_fail(place, monkeypatch):
+    p = Person()
+    p.post("/organizations", {"name": "Owners"})
+    monkeypatch.setattr(settings(), "backup_keep", 1)
+    folder = place / "archives"
+    folder.mkdir()
+    (folder / "atlas-auto-20200101-000000.atlasbak").write_bytes(b"x")
+    before = _databases()
+    with new_session() as db:
+        db.query(backup.BackupRun).delete()
+        db.commit()
+    real = backup._fill
+    monkeypatch.setattr(backup, "_fill", lambda *a: (_ for _ in ()).throw(OSError("disk full")))
+    with pytest.raises(backup.BackupError, match="OSError"):
+        backup.auto()
+    assert len(list(folder.glob("*.atlasbak"))) == 2 and _databases() == before
+    assert [n["data"]["error"] for n in p.get("/notifications")["items"] if n["code"] == "backup_check_failed"] == ["OSError"]
+    with new_session() as db:
+        run = backup.last_good(db)
+        assert run.check_ok is False
+        run.checked_at = run.check_ok = None  # as if the computer had been switched off during the check
+        db.commit()
+        name = run.file_name
+    monkeypatch.setattr(backup, "_fill", real)
+    assert backup.auto().name == name and [f.name for f in folder.glob("*.atlasbak")] == [name]  # checked now, not made again
+    assert backup.auto() is None
+
+
+def test_leftovers_of_a_cut_off_backup_are_removed(place):
+    left = place / "archives" / "checking-abc"
+    left.mkdir(parents=True)
+    (left / "database.dump").write_bytes(b"open copy")
+    name = backup._check_name("0123abcd")
+    with backup._admin("postgres") as c:
+        c.execute(text(f'create database "{name}"'))
+    backup.check(backup.create())
+    assert not left.exists() and name not in _databases()

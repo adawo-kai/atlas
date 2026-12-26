@@ -7,7 +7,7 @@ import pytest
 import shapely
 from conftest import AREA, add_dataset, city_objects, ll, make_city, square
 from geoalchemy2.shape import from_shape
-from sqlalchemy import select
+from sqlalchemy import select, text
 
 from atlas.analytics.registry import execute
 from atlas.errors import AtlasError
@@ -140,7 +140,7 @@ def test_work_shared_by_both_sides_gives_the_same_result(db, city, monkeypatch, 
     params = {"minutes": 5, "categories": ["school", "park", "healthcare", "transit_stop", "public_space"]}
     quick = [execute(db, city, kind, params | more, v) for kind, more, v in tasks]
     monkeypatch.setattr(core.Env, "once", lambda self, key, categories, work: work())
-    monkeypatch.setattr(network, "fingerprint", lambda *a: (uuid.uuid4().hex, None))
+    monkeypatch.setattr(network, "fingerprint", lambda db, state, categories: (uuid.uuid4().hex, state.scenario_version and str(state.scenario_version.id)))
     for (kind, more, v), out in zip(tasks, quick):
         assert execute(db, city, kind, params | more, v) | {"duration_ms": 0} == out | {"duration_ms": 0}, kind
 
@@ -278,3 +278,28 @@ def test_new_results_read_as_sentences(db, city, lang):
         shown = texts.localize(out["result"], lang)
         assert all(c["label"] for t in shown["tables"] for c in t["columns"]) and all(x["text"] for x in shown["limitations"])
         assert texts.analysis(kind, lang)["method"]
+
+
+def test_a_street_drawn_at_the_same_moment_stays_out_of_the_shared_network(db, city, monkeypatch):
+    from atlas.geo import network
+    from atlas.geo.effective import load_state
+    v = scenario(db, city, [("add", "park", shapely.box(810, 810, 910, 910), None)])
+    state = load_state(db, city, v)
+    seen = network.fingerprint(db, state, ("road", "path"))
+    db.execute(text("""insert into scenario_changes(id, version_id, op, category, kind, props, geom, warnings, key)
+        select gen_random_uuid(), :v, 'add', 'road', 'residential', '{}', (select geom from features f join datasets d on d.active_version_id = f.version_id where d.workspace_id = :w and f.category = 'road' limit 1), '[]', gen_random_uuid()"""),
+               {"v": v, "w": city.id})
+    monkeypatch.setattr(network, "fingerprint", lambda *a: seen)  # it was read a moment before the street was added
+    shared = network.load(db, state)
+    monkeypatch.undo()
+    network._cache.clear()
+    own = network.load(db, load_state(db, city))
+    assert (shared.lines, shared.length_m) == (own.lines, own.length_m) and network.load(db, state).lines == own.lines + 1
+
+
+def test_two_scenarios_name_the_troubles_of_the_other(db, city):
+    a = scenario(db, city, [("remove", "building", None, building(db, city, "B5-5"))])
+    b = scenario(db, city, [("add", "park", shapely.box(810, 810, 910, 910), None)])
+    db.execute(text("update scenario_changes set target_ref = gen_random_uuid() where version_id = :v"), {"v": a})
+    out = execute(db, city, "plans_comparison", {"other": str(a)}, b)
+    assert any(x["code"] == "stale_target" for x in out["result"]["limitations"]) and out["sources"]

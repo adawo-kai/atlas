@@ -2,10 +2,12 @@
 
 Every calculation reads this view and nothing else, so the baseline and a scenario are measured by exactly the same code.
 """
+import copy
 import json
 import uuid
 from collections.abc import Iterable
 from dataclasses import dataclass, field
+from itertools import pairwise
 
 import shapely
 from geoalchemy2.shape import to_shape
@@ -19,6 +21,8 @@ from ..models import (
     DatasetVersion,
     Feature,
     Scenario,
+    ScenarioChange,
+    ScenarioEvent,
     ScenarioVersion,
     Workspace,
 )
@@ -126,12 +130,67 @@ def materialize(db: Session, state: State, name: str, categories: list[str], are
         union all
         select c.id, null, c.category, c.kind, c.name, c.props, true, ST_Transform(c.geom, {srid})
           from scenario_changes c
-         where c.version_id = cast(:sv as uuid) and c.op in ('add', 'modify') and c.category = any(:cats) {where.format(g='c.geom')}"""), params)
+         where c.version_id = cast(:sv as uuid) and (c.op = 'add' or c.op = 'modify' and exists (select 1 from features f where f.id = c.target_ref and f.version_id = any(cast(:versions as uuid[])))) and c.category = any(:cats) {where.format(g='c.geom')}"""), params)
     db.execute(text(f"create index on {name} using gist(geom)"))
     db.execute(text(f"analyze {name}"))
     counts = dict(db.execute(text(f"select version_id, count(*) from {name} group by 1")).all())
     state.add_used({version: n for version, n in counts.items() if version})
     return sum(counts.values())
+
+
+def successors(db: Session, old: uuid.UUID, new: uuid.UUID, ids: Iterable[uuid.UUID]) -> dict[uuid.UUID, uuid.UUID]:
+    """The same objects in another version of a dataset. Corrected versions hold copies under new ids; objects of a new import are other objects."""
+    def lineage(version):
+        out = [version]
+        while parent := db.scalar(select(DatasetVersion.made_from).where(DatasetVersion.id == out[-1])):
+            out.append(parent)
+        return out
+    down, up = lineage(old), lineage(new)
+    common = next((v for v in down if v in up), None)
+    path = [*down[: down.index(common) + 1], *reversed(up[: up.index(common)])] if common else [old, new]
+    now = {i: i for i in ids}
+    for a, b in pairwise(path):
+        step = dict(db.execute(text("""select o.id, n.id from features o join features n on n.version_id = :b and (n.copied_from = o.id or n.id = o.copied_from)
+            where o.version_id = :a and o.id = any(cast(:ids as uuid[]))"""), {"a": a, "b": b, "ids": list(now.values())}).all())
+        now = {i: step[x] for i, x in now.items() if x in step}
+    return now if old != new else {}
+
+
+def rebase(db: Session, ws: Workspace, source: ScenarioVersion, draft: ScenarioVersion) -> None:
+    """A draft made from a saved version works with the present data, so its changes point at the present objects."""
+    changes = db.scalars(select(ScenarioChange).where(ScenarioChange.version_id == draft.id, ScenarioChange.target_ref.is_not(None))).all()
+    if not changes or not source.baseline:
+        return
+    active = dict(db.execute(select(Dataset.id, Dataset.active_version_id).where(Dataset.workspace_id == ws.id)).all())
+    now = {}
+    for d, v in source.baseline.items():
+        if (new := active.get(uuid.UUID(d))) and new != uuid.UUID(v):
+            now |= successors(db, uuid.UUID(v), new, {c.target_ref for c in changes})
+    for c in changes:
+        c.target_ref = now.get(c.target_ref, c.target_ref)
+    db.flush()
+
+
+def follow_objects(db: Session, ws: Workspace, old: uuid.UUID, new: uuid.UUID) -> None:
+    """When a dataset moves between a version and its correction, open drafts keep pointing at the same objects, in their changes and in what can still
+    be undone. Saved versions stay with the data they were built on."""
+    scenarios = db.scalars(select(Scenario.id).where(Scenario.workspace_id == ws.id).order_by(Scenario.id).with_for_update()).all()
+    drafts = db.scalars(select(ScenarioVersion.id).where(ScenarioVersion.scenario_id.in_(scenarios), ScenarioVersion.saved_at.is_(None))).all()
+    changes = db.scalars(select(ScenarioChange).where(ScenarioChange.version_id.in_(drafts), ScenarioChange.target_ref.is_not(None)).execution_options(populate_existing=True)).all()
+    events = db.scalars(select(ScenarioEvent).where(ScenarioEvent.version_id.in_(drafts), ScenarioEvent.before.is_not(None) | ScenarioEvent.after.is_not(None))).all()
+
+    def snaps(before, after):
+        return [s for side in (before, after) if side for s in (side["all"].values() if "all" in side else [side]) if s.get("target")]
+    now = successors(db, old, new, {c.target_ref for c in changes} | {uuid.UUID(s["target"]) for e in events for s in snaps(e.before, e.after)})
+    for c in changes:
+        c.target_ref = now.get(c.target_ref, c.target_ref)
+    for e in events:
+        sides = copy.deepcopy(e.before), copy.deepcopy(e.after)
+        for s in snaps(*sides):
+            s["target"] = str(now.get(uuid.UUID(s["target"]), s["target"]))
+        if sides != (e.before, e.after):
+            e.before, e.after = sides
+    db.flush()
 
 
 def sources_of(db: Session, state: State) -> list[dict]:
