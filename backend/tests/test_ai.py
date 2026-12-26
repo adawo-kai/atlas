@@ -3,6 +3,7 @@ import json
 import uuid
 
 import pytest
+import shapely
 from conftest import finish
 from sqlalchemy import select
 
@@ -32,7 +33,9 @@ def talk(db, city):
     ("Which areas have limited access to parks?", "coverage", {"category": "park"}), ("Где не хватает школ в 15 минутах?", "coverage", {"category": "school", "minutes": 15}),
     ("Какие районы плохо обеспечены парками?", "coverage", {"category": "park"}), ("Compare West and East districts", "compare_areas", {"areas": ["East", "West"]}), ("What changed in buildings since 2020?", "history", {"category": "building"}),
     ("How many people live here?", "unavailable", {}), ("Какое качество воздуха в центре?", "unavailable", {}), ("What if we build a park?", "scenario", {}), ("Какая плотность застройки?", "density", {"kind": "building_density"}),
-    ("How is walking access calculated?", "method", {"kind": "accessibility"}), ("Какие данные есть?", "datasets", {}), ("Сколько остановок?", "find", {"category": "transit_stop"}), ("lorem ipsum", "unknown", None)])
+    ("How is walking access calculated?", "method", {"kind": "accessibility"}), ("Какие данные есть?", "datasets", {}), ("Сколько остановок?", "find", {"category": "transit_stop"}), ("lorem ipsum", "unknown", None),
+    ("Compare the districts", "districts", {}), ("Сравни районы за 15 минут", "districts", {"minutes": 15}), ("Which places lack several services at once?", "underserved", {}), ("Где не хватает сразу нескольких услуг?", "underserved", {}),
+    ("Are there errors in the data?", "quality", {}), ("Можно ли доверять этим данным?", "quality", {}), ("How much longer is the walk than the straight line?", "detour", {}), ("Сравни два сценария", "plans", {}), ("Что меняет сценарий?", "scenario", {})])
 def test_questions_are_understood(ctx, question, intent, args):
     p = planner.plan(question, ctx)
     assert p.intent == intent
@@ -53,6 +56,29 @@ def test_missing_data_is_said_not_invented(talk):
     m = talk("What is the population of this district?")
     assert m.evidence["intent"] == "unavailable" and "no dataset about population" in m.text
     assert not m.evidence["claims"]
+
+
+@pytest.mark.parametrize("question", [q for lang in ("en", "ru") for q in copilot.EXAMPLES[lang]])
+def test_every_example_is_understood(ctx, question):
+    assert planner.plan(question, ctx).intent not in ("unknown", "unavailable", "find")
+
+
+def test_new_calculations_are_answered(db, city, talk):
+    from test_analytics import scenario
+    assert "Two scenarios are needed" in talk("Compare the two scenarios").text
+    for x in (100, 800):
+        scenario(db, city, [("add", "park", shapely.box(x, 810, x + 90, 900), None)])
+    for question, kind in (("Compare the districts", "district_profile"), ("Which places lack several services at once?", "underserved"), ("How long is the detour?", "detour"), ("Compare the two scenarios", "plans_comparison")):
+        m = talk(question)
+        assert [r["kind"] for r in m.evidence["runs"]] == [kind], (question, m.text)
+        assert not copilot.unverified_numbers(m.text, [c["text"] for c in m.evidence["claims"]])
+    assert m.text.startswith("Modeled result")
+
+
+def test_quality_of_data_is_told(talk):
+    m = talk("Are there errors in the data?")
+    assert "No errors were found" in m.text and "real city" in m.text
+    assert m.evidence["tools"][0]["tool"] == "data_quality" and m.evidence["sources"][0]["dataset"] == "Grid"
 
 
 def test_no_scenario(talk):

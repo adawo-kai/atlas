@@ -93,3 +93,22 @@ def test_bars_only_for_what_can_be_compared():
     t = {"key": "scenario_comparison", "columns": columns, "rows": [[metric("green", "pct"), 10, 20, 10, 100], [metric("same", "pct"), 30, 30, 0, 0], [metric("houses", "count"), 5, 6, 1, 20], [metric("gone", "pct"), None, 4, None, None]]}
     found = render.charts(t, "en")
     assert [c["title"] for c in found] == ["green"] and [x["share"] for x in found[0]["rows"]] == [50, 100]
+
+
+def test_a_wide_table_is_continued_below():
+    t = {"title": "T", "columns": [{"label": str(i), "number": i > 0} for i in range(10)], "rows": [[str(i) for i in range(10)]]}
+    parts = render._narrow(t)
+    assert [p["title"] for p in parts] == ["T", None] and all(len(p["columns"]) <= 7 and p["columns"][0]["label"] == "0" for p in parts)
+    assert [c["label"] for p in parts for c in p["columns"][1:]] == [str(i) for i in range(1, 10)]
+
+
+def test_every_word_of_a_result_is_translated():
+    """A key without a text is shown as it is, which nobody notices until it is printed."""
+    import re
+    from pathlib import Path
+
+    from atlas import texts
+    code = "\n".join(p.read_text(encoding="utf-8") for p in (Path(texts.__file__).parent / "analytics").glob("*.py"))
+    for call, words in (("assume", texts.ASSUMPTIONS), ("limit", texts.LIMITATIONS), ("complete", texts.COMPLETENESS), ("metric", texts.METRICS), ("table", texts.TABLES)):
+        used = set(re.findall(rf'env\.{call}\("([a-z_]+)"', code))
+        assert used and used <= set(words), (call, used - set(words))

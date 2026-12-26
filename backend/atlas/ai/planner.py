@@ -62,11 +62,21 @@ def plan(question: str, ctx: tools.ToolContext) -> Plan:
                 else "building_density" if re.search(r"(densit|плотност|застро)", text) else "green_space" if re.search(r"(green|зелен)", text)
                 else "land_use" if re.search(r"(land use|использован)", text) else "facility_coverage" if re.search(r"(coverage|охват)", text) else "accessibility")
         return Plan("method", [("explain_method", {"kind": kind})])
+    if re.search(r"(scenarios|сценари)", text) and re.search(r"(\btwo\b|\bboth\b|each other|scenarios (differ|compar)|\bдва\b|\bдвух\b|\bоба\b|между собой|сравни\w* сценарии|сценарии отлича)", text):
+        return Plan("plans", [("compare_two_scenarios", timed)])
     if re.search(r"(scenario|сценари|what if|что если|что будет)", text):
         return Plan("scenario", [("compare_scenario", timed)])
+    if re.search(r"(data quality|quality of (the )?data|duplicate|(errors?|mistakes?|problems?) in (the )?data|trust|good enough|качеств\w* данн|дубл|повторя|(ошибк\w*|проблем\w*) в данн|доверять|надежн\w* данн)", text):
+        return Plan("quality", [("data_quality", {})])
+    if re.search(r"(straight line|crow flies|detour|по прямой|напрямик|обход|крюк)", text):
+        return Plan("detour", [("straight_or_walked", {"area": area, **timed})])
+    if not category and re.search(r"(underserved|(several|many|most|multiple) (kinds of )?(services|facilities)|services at once|нескольк\w+ (вид\w+ )?(услуг|сервис)|недостаточн\w* доступн|многих услуг|сразу .*услуг)", text):
+        return Plan("underserved", [("underserved_places", {"area": area, **timed})])
     comparing = re.search(r"(compar|versus|\bvs\b|which district|differ|сравн|какой район|в каком районе|отлича)", text)
     if comparing and (len(named) > 1 or (not named and len(known) > 1 and re.search(r"(district|район)", text)) or (len(named) == 1 and ctx.focus_area)):
-        areas = named if len(named) > 1 else [*named, "selected"] if named else [n for _, n, _ in known][:8]
+        areas = named if len(named) > 1 else [*named, "selected"]
+        if not named:
+            return Plan("districts", [("all_districts", timed)])
         return Plan("compare_areas", [("compare_areas", {"areas": areas, **timed})])
     if re.search(r"(added|removed|changed|new building|since 20|over time|histor|latest (import|data)|добав|измени|исчез|снес|постро|появи|с 20\d\d|за последн|истори)", text):
         return Plan("history", [("changes_over_time", {"category": category or "building", "area": area})])

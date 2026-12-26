@@ -118,8 +118,8 @@ def _sources(ctx: tools.ToolContext, outputs: list[dict]) -> list[dict]:
 
 # ——— answers without a model
 EXAMPLES = {
-    "en": ["Which areas have limited access to parks?", "Compare the districts", "What changed in buildings since 2020?", "What does the scenario change?", "How is walking access calculated?"],
-    "ru": ["Где не хватает парков?", "Сравни районы", "Что изменилось в зданиях с 2020 года?", "Что меняет сценарий?", "Как считается пешая доступность?"],
+    "en": ["Which areas have limited access to parks?", "Compare the districts", "Which places lack several services at once?", "What changed in buildings since 2020?", "What does the scenario change?", "Are there errors in the data?", "How is walking access calculated?"],
+    "ru": ["Где не хватает парков?", "Сравни районы", "Где не хватает сразу нескольких услуг?", "Что изменилось в зданиях с 2020 года?", "Что меняет сценарий?", "Есть ли ошибки в данных?", "Как считается пешая доступность?"],
 }
 SUBJECTS = {"population": "населении", "traffic": "движении транспорта", "prices": "ценах", "air and noise": "качестве воздуха и шуме", "crime": "преступности",
             "weather and climate": "погоде и климате", "income": "доходах"}
@@ -138,8 +138,10 @@ def _local(ctx: tools.ToolContext, question: str, lang: str, run_tool) -> tuple[
     if not ok:
         return _failure(out, lang), "unavailable"
     if ctx.runs:
-        lead = _t(lang, "Modeled result under the selected assumptions. ", "Модельный результат при выбранных допущениях. ") if plan.intent == "scenario" else ""
+        lead = _t(lang, "Modeled result under the selected assumptions. ", "Модельный результат при выбранных допущениях. ") if plan.intent in ("scenario", "plans") else ""
         return lead + " ".join(c["text"] for c in claims(ctx.runs[-1], lang)), plan.intent
+    if plan.intent == "quality":
+        return " ".join([*out["ready_sentences"], out["limitations"][0]]) or _t(lang, "There is no data yet.", "Данных пока нет."), plan.intent
     if plan.intent == "datasets":
         lines = [f"{d['name']}: {texts.number(d['objects'], lang)} ({d['date'] or '—'})" for d in out["datasets"]]
         return _t(lang, "Datasets in this workspace: ", "Наборы данных в этой области: ") + ("; ".join(lines) or "—") + ".", plan.intent
@@ -160,6 +162,8 @@ def _failure(out: dict, lang: str) -> str:
         "no_data": ("This cannot be calculated: the area has no data of the required category.", "Посчитать нельзя: на этой территории нет данных нужной категории."),
         "no_network": ("This cannot be calculated: there are no streets or paths in this workspace.", "Посчитать нельзя: в рабочей области нет улиц и дорожек."),
         "no_scenario": ("There is no scenario in this workspace yet. Create one in Scenario Lab.", "В этой области пока нет сценария. Создайте его в лаборатории сценариев."),
+        "one_scenario": ("Two scenarios are needed, and there are not that many yet.", "Для сравнения нужны два сценария, а их пока меньше."),
+        "no_districts": ("This needs at least two mapped districts with names.", "Для этого нужны хотя бы два района с названиями."),
         "no_history": ("Change cannot be measured: there are no two dated versions of this data.", "Изменения измерить нельзя: нет двух датированных версий этих данных."),
         "no_selection": ("Select an area on the map first.", "Сначала выберите территорию на карте."),
     }

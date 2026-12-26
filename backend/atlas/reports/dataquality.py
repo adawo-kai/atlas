@@ -1,4 +1,6 @@
 """The data quality report. It keeps what the checks found as codes and counts; the words are put in when the report is shown, as everywhere in ATLAS."""
+import uuid
+
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
@@ -26,24 +28,29 @@ def _say(key: str, lang: str, **values) -> str:
     return WORDS[key][lang == "ru"].format(**values)
 
 
-def build(db: Session, ws: Workspace, report: Report, on_progress=lambda step, pct: None) -> dict:
-    """The content of the report. A dataset whose version in use has not been checked yet is checked now."""
+def current(db: Session, ws: Workspace, user_id: uuid.UUID | None, on_progress=lambda step, pct: None) -> list[dict]:
+    """The checks of all versions in use. A version that has not been checked yet is checked now."""
     found = db.execute(select(Dataset, DatasetVersion).join(DatasetVersion, DatasetVersion.id == Dataset.active_version_id).where(Dataset.workspace_id == ws.id).order_by(Dataset.name)).all()
-    if not found:
-        raise AtlasError("no_data", "There is no data in this workspace", 422)
     rows = []
     for i, (d, v) in enumerate(found):
         on_progress("data_quality", 5 + 85 * i // len(found))
         q = db.scalar(select(QualityReport).where(QualityReport.version_id == v.id, QualityReport.status == "succeeded", QualityReport.rules == quality.RULES).order_by(QualityReport.created_at.desc()).limit(1))
         # What is known about the source can be edited without a new version, so an earlier check may be behind.
         if q is None or d.updated_at > q.created_at:
-            q = QualityReport(workspace_id=ws.id, dataset_id=d.id, version_id=v.id, created_by=report.created_by)
+            q = QualityReport(workspace_id=ws.id, dataset_id=d.id, version_id=v.id, created_by=user_id)
             db.add(q)
             db.flush()
             quality.check(db, ws, q)
         rows.append({"dataset_id": str(d.id), "version_id": str(v.id), "name": d.name, "version": v.number, "observed_on": v.observed_on.isoformat() if v.observed_on else None, "provider": d.provider, "license": d.license, "url": d.source_url,
                      "attribution": d.attribution, "synthetic": d.is_synthetic, "features_used": q.objects, "clean": q.clean, "errors": q.errors, "warnings": q.warnings,
                      "issues": [{k: x[k] for k in ("code", "severity", "count")} for x in q.summary["issues"]]})
+    return rows
+
+
+def build(db: Session, ws: Workspace, report: Report, on_progress=lambda step, pct: None) -> dict:
+    rows = current(db, ws, report.created_by, on_progress)
+    if not rows:
+        raise AtlasError("no_data", "There is no data in this workspace", 422)
     return {"datasets": rows, "area_m2": db.scalar(select(func.ST_Area(func.ST_Transform(Workspace.extent, ws.metric_srid))).where(Workspace.id == ws.id))}
 
 
@@ -82,7 +89,7 @@ def section(rows: list[dict], lang: str) -> dict:
     return {
         "title": w("title"), "question": w("question"), "method": _say("method", lang, n=len(quality.GROUPS)), "method_version": quality.RULES, "run_id": None, "map": None, "assumptions": [], "completeness": [],
         "metrics": [{"label": w(k), "value": v, "kind": ""} for k, v in metrics],
-        "charts": [{"title": w("clean"), "rows": [{"label": r["name"], "text": texts.quantity(share(r), "pct", lang), "share": round(share(r) or 0, 2)} for r in rows]}],
+        "charts": [{"title": w("clean"), "rows": [{"label": r["name"], "text": texts.quantity(share(r), "pct", lang), "share": round(share(r) or 0, 2)} for r in sorted(rows, key=lambda r: share(r) or 0)[:20]]}],
         "tables": [
             {"title": w("by_dataset"), "columns": [column("dataset", False), column("objects"), column("clean"), column("errors"), column("warnings")],
              "rows": [[r["name"], n(r["features_used"]), texts.quantity(share(r), "pct", lang), n(r["errors"]), n(r["warnings"])] for r in rows]},

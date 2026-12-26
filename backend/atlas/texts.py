@@ -90,7 +90,7 @@ COLUMNS = {
     "before": ("Baseline", "Сейчас"), "after": ("Scenario", "Сценарий"), "difference": ("Difference", "Разница"), "change_pct": ("Change", "Изменение"),
     "op": ("Action", "Действие"), "version": ("Version", "Версия"), "observed_on": ("Date of data", "Дата данных"),
     "building_coverage": ("Built-up share", "Доля застройки"), "green_share": ("Green share", "Доля зелени"), "access_all_share": ("Every service type", "Все виды услуг"),
-    "zone": ("Zone", "Зона"), "place": ("District", "Район"), "cells": ("Cells", "Ячеек"), "missing_most": ("Missing most", "Чаще всего нет"), "missing_share": ("Of the zone without it", "Без неё в зоне"),
+    "zone": ("Zone", "Зона"), "place": ("District", "Район"), "cells": ("Cells", "Ячеек"), "missing_most": ("Missing most", "Чаще всего нет"), "lacking_share": ("Share of all", "Доля от всех"), "missing_share": ("Of the zone without it", "Без неё в зоне"),
     **{f"access_{c}": (f"Within reach: {CATEGORIES[c][0].lower()}", f"В доступности: {CATEGORIES[c][1].lower()}") for c in ("school", "healthcare", "park", "public_facility", "transit_stop", "public_space")},
 }
 VALUES = {
@@ -182,11 +182,12 @@ LIMITATIONS = {
     "districts_cut": ("Only the {n} largest of {total} districts are shown.", "Показаны {n} крупнейших районов из {total}."),
     "different_data": ("The two scenarios were saved on different versions of the data, so a part of the difference may come from the data.", "Сценарии сохранены на разных версиях данных, поэтому часть разницы может идти от данных."),
 }
-ASSUMPTIONS = {"walking_speed": ("Walking speed {kmh} km/h on every street", "Скорость ходьбы {kmh} км/ч на всех улицах")}
+ASSUMPTIONS = {"walking_speed": ("Walking speed {kmh} km/h on every street", "Скорость ходьбы {kmh} км/ч на всех улицах"),
+    "underserved_rule": ("A building is called underserved when at least {n} of {total} kinds of services are out of reach. This rule is a setting, not a planning norm.", "Здание считается зданием с недостаточной доступностью, если недоступны хотя бы {n} из {total} видов услуг. Это настройка расчёта, а не градостроительная норма."),
+}
 COMPLETENESS = {
     "building_levels": ("Footprint area with known storeys", "Площадь зданий с известной этажностью"), "land_use_classified": ("Area with a mapped use", "Территория с указанным использованием"),
     "network_connected": ("Network in one connected part", "Сеть в одной связной части"),
-    "underserved_rule": ("A building is called underserved when at least {n} of {total} kinds of services are out of reach. This rule is a setting, not a planning norm.", "Здание считается зданием с недостаточной доступностью, если недоступны хотя бы {n} из {total} видов услуг. Это настройка расчёта, а не градостроительная норма."),
     "districts_cover": ("Area covered by the districts", "Территория, покрытая районами"),
 }
 BLOCKS = {"buildings": ("building density", "плотность застройки"), "green": ("green space", "зелёные территории"), "land_use": ("land use", "использование территории"), "access": ("walking access", "пешая доступность")}
@@ -228,6 +229,8 @@ def limitation(item: dict, lang: str) -> str:
         params["category"] = category(params["category"], lang).lower()
     if "block" in params:
         params["block"] = _get(BLOCKS, params["block"], lang)
+    if lang == "ru":
+        params = {k: str(v).replace(".", ",") if isinstance(v, float) else v for k, v in params.items()}
     return _get(LIMITATIONS, item["code"], lang).format(**params)
 
 

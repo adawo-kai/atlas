@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
-from sqlalchemy import func, or_, select, text
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from .. import texts
@@ -24,6 +24,7 @@ from ..models import (
     ScenarioVersion,
     Workspace,
 )
+from ..reports import dataquality
 from .narrate import claims
 
 
@@ -83,6 +84,21 @@ class CompareAreasArgs(Args):
 
 class ScenarioArgs(Args):
     scenario: str | None = Field(None, max_length=200, description="Name of the scenario; null for the one on the screen or the latest")
+    minutes: int = Field(10, ge=3, le=45)
+
+
+class TimedArea(Args):
+    area: str | None = Field(None, description=AREA_HELP, max_length=200)
+    minutes: int = Field(10, ge=3, le=45)
+
+
+class UnderservedArgs(TimedArea):
+    missing: int = Field(2, ge=1, le=6, description="How many kinds of services must be out of reach")
+
+
+class TwoScenariosArgs(Args):
+    first: str | None = Field(None, max_length=200, description="Name of the first scenario; null for the two edited last")
+    second: str | None = Field(None, max_length=200, description="Name of the second scenario")
     minutes: int = Field(10, ge=3, le=45)
 
 
@@ -219,25 +235,39 @@ def changes_over_time(ctx: ToolContext, a: ChangeArgs) -> dict:
 
 
 def data_quality(ctx: ToolContext, _: NoArgs) -> dict:
-    """Checks that can be made from the stored data itself; they do not compare it with the ground."""
-    rows = ctx.db.execute(select(Dataset, DatasetVersion).join(DatasetVersion, DatasetVersion.id == Dataset.active_version_id)
-                          .where(Dataset.workspace_id == ctx.ws.id).order_by(Dataset.name)).all()
-    out = []
-    for d, v in rows:
-        unnamed, outside, same = ctx.db.execute(text("""select count(*) filter (where name is null), count(*) filter (where not ST_Intersects(geom, (select extent from workspaces where id = :ws))),
-            count(*) - count(distinct md5(ST_AsBinary(geom))) from features where version_id = :v"""), {"ws": ctx.ws.id, "v": v.id}).one()
-        issues = []
-        if v.rejected_count:
-            issues.append({"code": "rejected_records", "count": v.rejected_count})
-        if v.repaired_count:
-            issues.append({"code": "repaired_geometry", "count": v.repaired_count})
-        if same:
-            issues.append({"code": "identical_geometry", "count": same})
-        if outside:
-            issues.append({"code": "outside_workspace", "count": outside})
-        issues += [{"code": code} for code, bad in (("no_date", not v.observed_on), ("no_provider", not d.provider), ("no_license", not d.license), ("synthetic", d.is_synthetic)) if bad]
-        out.append({"dataset_id": str(d.id), "dataset": d.name, "objects": v.feature_count, "unnamed": unnamed, "date": v.observed_on.isoformat() if v.observed_on else None, "issues": issues})
-    return {"datasets": out, "categories_present": sorted(ctx.db.scalars(select(Feature.category).join(Dataset, Dataset.active_version_id == Feature.version_id).where(Dataset.workspace_id == ctx.ws.id).distinct()))}
+    """The checks of the Data Quality Center for every dataset in use. They do not compare the data with the ground."""
+    rows = dataquality.current(ctx.db, ctx.ws, ctx.user_id)
+    return {"datasets": [{"dataset_id": r["dataset_id"], "dataset": r["name"], "date": r["observed_on"], "provider": r["provider"], "objects": r["features_used"], "without_remarks": r["clean"], "errors": r["errors"], "warnings": r["warnings"],
+                          "issues": [{**x, "meaning": texts.quality(x["code"], ctx.lang)["title"]} for x in r["issues"]]} for r in rows],
+            "ready_sentences": dataquality.summary(rows, ctx.lang) if rows else [], "limitations": dataquality.limitations(ctx.lang),
+            "sources": [{"dataset_id": r["dataset_id"], "dataset": r["name"], "provider": r["provider"], "date": r["observed_on"]} for r in rows],
+            "categories_present": sorted(ctx.db.scalars(select(Feature.category).join(Dataset, Dataset.active_version_id == Feature.version_id).where(Dataset.workspace_id == ctx.ws.id).distinct()))}
+
+
+def all_districts(ctx: ToolContext, a: TimedArea) -> dict:
+    return analyse(ctx, "district_profile", {"area": area_spec(ctx, a.area), "minutes": a.minutes})
+
+
+def underserved_places(ctx: ToolContext, a: UnderservedArgs) -> dict:
+    return analyse(ctx, "underserved", {"area": area_spec(ctx, a.area), "minutes": a.minutes, "missing": a.missing})
+
+
+def straight_or_walked(ctx: ToolContext, a: TimedArea) -> dict:
+    return analyse(ctx, "detour", {"area": area_spec(ctx, a.area), "minutes": a.minutes})
+
+
+def compare_two_scenarios(ctx: ToolContext, a: TwoScenariosArgs) -> dict:
+    if a.first and a.second:
+        chosen = [pick_scenario(ctx, a.first), pick_scenario(ctx, a.second)]
+    else:
+        latest = select(Scenario.id).where(Scenario.workspace_id == ctx.ws.id).order_by(Scenario.updated_at.desc()).limit(2)
+        chosen = [ctx.db.scalars(select(ScenarioVersion).where(ScenarioVersion.scenario_id == i).order_by(ScenarioVersion.number.desc()).limit(1)).one() for i in ctx.db.scalars(latest).all()][::-1]
+    if len(chosen) < 2:
+        raise AtlasError("one_scenario", "There are not yet two scenarios in this workspace", 422)
+    first, second = chosen
+    out = analyse(ctx, "plans_comparison", {"minutes": a.minutes, "other": str(first.id)}, second.id)
+    out["scenarios"] = [{"name": ctx.db.get(Scenario, v.scenario_id).name, "version": v.number} for v in chosen]
+    return out
 
 
 def explain_method(ctx: ToolContext, a: ExplainArgs) -> dict:
@@ -260,9 +290,13 @@ TOOLS = {t.name: t for t in (
     Tool("service_coverage", "Share of buildings within a walking time of the nearest facility of one category, and where the gaps are.", CoverageArgs, service_coverage),
     Tool("distribution", "Where objects of a category concentrate and whether the pattern is clustered.", DistributionArgs, distribution),
     Tool("compare_areas", "The same indicators for two or more districts side by side.", CompareAreasArgs, compare_areas),
+    Tool("all_districts", "A profile of every mapped district: size, built-up share, green share, access to services.", TimedArea, all_districts),
+    Tool("underserved_places", "Places where several kinds of services are out of walking reach at once, joined into zones.", UnderservedArgs, underserved_places),
+    Tool("straight_or_walked", "How much longer the walk along streets is than the straight line, for the nearest services.", TimedArea, straight_or_walked),
+    Tool("compare_two_scenarios", "The same indicators for two planning scenarios. Results are hypothetical.", TwoScenariosArgs, compare_two_scenarios),
     Tool("compare_scenario", "What a planning scenario changes against the current state. Results are hypothetical.", ScenarioArgs, compare_scenario),
     Tool("changes_over_time", "Difference between the oldest and the newest dated version of a category of data.", ChangeArgs, changes_over_time),
-    Tool("data_quality", "Check the datasets for missing dates, licences, rejected or repaired records, duplicates and objects outside the workspace.", NoArgs, data_quality),
+    Tool("data_quality", "What the checks of the Data Quality Center found: wrong shapes, repeats, objects out of place, missing names, dates and licences.", NoArgs, data_quality),
     Tool("explain_method", "How an analysis is calculated.", ExplainArgs, explain_method),
 )}
 assert set(Category.__args__) == set(CATEGORIES)

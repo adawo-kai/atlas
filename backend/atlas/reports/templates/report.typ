@@ -15,7 +15,8 @@
 #show heading.where(level: 2): it => block(above: 14pt, below: 6pt, sticky: true, text(9.5pt, weight: 600, it.body))
 #let small(body) = text(8.2pt, fill: muted, body)
 #let rows-table(cols, header, rows) = table(
-  columns: cols.map(n => if n { auto } else { 1fr }),
+  // Many figures share the width evenly, otherwise they would leave nothing for the names.
+  columns: if cols.len() > 4 and cols.filter(n => n).len() == cols.len() - 1 { (1.7fr,) + (1fr,) * (cols.len() - 1) } else { cols.map(n => if n { auto } else { 1fr }) },
   align: (x, y) => if cols.at(x) { right } else { left },
   stroke: (x, y) => (bottom: 0.5pt + rule),
   inset: (x: 5pt, y: 4.2pt),
@@ -53,7 +54,7 @@
     })
   }
   for t in s.tables {
-    heading(level: 2, t.title)
+    if t.title != none { heading(level: 2, t.title) } else { v(6pt) }
     rows-table(t.columns.map(c => c.number), t.columns.map(c => c.label), t.rows)
   }
   heading(level: 2, w.method)

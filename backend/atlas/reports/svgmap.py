@@ -36,7 +36,8 @@ def scale_of(geo: dict) -> tuple[list[tuple[str, str]], callable]:
     if kind == "count":
         top = geo.get("max") or max(values, default=1) or 1
         n = len(SEQUENCE)
-        return [(c, f"{top * i / n:.1f}–{top * (i + 1) / n:.1f}") for i, c in enumerate(SEQUENCE)], lambda v: ramp(SEQUENCE, v / top)
+        digits = 0 if top >= 12 else 1  # the same rule as in web/src/lib/scale.ts
+        return [(c, f"{top * i / n:.{digits}f}–{top * (i + 1) / n:.{digits}f}") for i, c in enumerate(SEQUENCE)], lambda v: ramp(SEQUENCE, v / top)
     if kind == "diverging":
         top = max((abs(v) for v in values), default=1) or 1
         return [(DIVERGING[0], f"−{top:g}"), (DIVERGING[2], "0"), (DIVERGING[4], f"+{top:g}")], lambda v: DIVERGING[0] if v < -top / 3 else DIVERGING[1] if v < 0 else DIVERGING[4] if v > top / 3 else DIVERGING[3]

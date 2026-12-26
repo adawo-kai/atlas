@@ -12,7 +12,7 @@ test('the layer manager: look, zoom, order, copy, saved settings', async ({ page
   await open(page, 'map')
   await mapReady(page)
   const items = page.locator('.layer')
-  const names = async () => (await items.allInnerTexts()).map((x) => x.split('\n')[0].trim())
+  const names = async () => (await items.allInnerTexts()).map((x) => x.split('\n')[0].replace(/ [\d,]+$/, '').trim())
   const actions = (name: string) => page.getByRole('button', { name: say('layers.actions').replace('{name}', name) })
   await page.getByRole('button', { name: say('sets.title') }).click()
   await page.getByLabel(say('sets.name')).fill('Before the test')

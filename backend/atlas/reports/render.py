@@ -39,7 +39,7 @@ def cell_text(v, unit: str, lang: str, row_unit: str | None = None, signed: bool
 
 
 # Shares worth seeing as bars: table and its columns. Tables whose rows are indicators are drawn by indicator instead.
-BARS = {"access_by_category": ("coverage_share",), "land_use": ("share",), "coverage_by_district": ("coverage_share",), "missing_by_category": ("share",), "district_profile": ("building_coverage", "green_share", "access_all_share")}
+BARS = {"access_by_category": ("coverage_share",), "land_use": ("share",), "coverage_by_district": ("coverage_share",), "missing_by_category": ("lacking_share",), "district_profile": ("building_coverage", "green_share", "access_all_share")}
 SIDE_BY_SIDE = ("scenario_comparison", "plans_comparison", "area_comparison")
 MOST_BARS, MOST_CHARTS = 20, 4
 
@@ -59,7 +59,7 @@ def charts(t: dict, lang: str) -> list[dict]:
         for i, c in enumerate(t["columns"]):
             if c["key"] in BARS[t["key"]]:
                 rows = [(name(r[0]), r[i]) for r in t["rows"] if r[i] is not None and r[0] is not None]
-                out.append(_chart(c["label"], sorted(rows, key=lambda x: -x[1])[:MOST_BARS], lang))
+                out.append(_chart(c["label"] if len(BARS[t["key"]]) > 1 else t["title"], sorted(rows, key=lambda x: -x[1])[:MOST_BARS], lang))
     elif t["key"] in SIDE_BY_SIDE:
         sides = [i for i, c in enumerate(t["columns"]) if i and c["key"] not in ("difference", "change_pct")]
         difference = next((i for i, c in enumerate(t["columns"]) if c["key"] == "difference"), None)
@@ -114,11 +114,24 @@ def to_html(v: dict) -> str:
     return _env.get_template("report.html").render(**v)
 
 
+def _narrow(t: dict, most: int = 6) -> list[dict]:
+    """A page has room for about seven columns. A wider table is continued below, with the first column repeated."""
+    rest = list(range(1, len(t["columns"])))
+    if len(rest) <= most:
+        return [t]
+    pieces = -(-len(rest) // most)
+    size = -(-len(rest) // pieces)
+    parts = [[0, *rest[i:i + size]] for i in range(0, len(rest), size)]
+    return [{"title": t["title"] if n == 0 else None, "columns": [t["columns"][i] for i in part], "rows": [[r[i] for i in part] for r in t["rows"]]} for n, part in enumerate(parts)]
+
+
 def to_pdf(v: dict) -> bytes:
     """Typst receives the content as JSON data, never as markup, so text from a dataset cannot become document code."""
     import typst
     data = json.loads(json.dumps(v))
     images = {}
+    for s in data["sections"]:
+        s["tables"] = [part for t in s["tables"] for part in _narrow(t)]
     for i, s in enumerate(data["sections"]):
         if s["map"]:
             images[str(i)] = s["map"].pop("svg")

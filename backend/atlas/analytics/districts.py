@@ -130,7 +130,7 @@ def underserved(env: Env, p: UnderservedParams) -> None:
     env.metric(f"{noun}_total", n, "count", "observed")
     env.metric(f"{noun}_underserved", int(poor.sum()), "count")
     env.metric("underserved_share", poor.mean() * 100 if n else None, "pct")
-    env.metric("missing_at_least", need, "count_of", "assumption", n=len(r.mapped))
+    env.metric("missing_at_least", need, "count", "assumption", n=len(r.mapped))
     env.metric("threshold_time", p.minutes, "min", "assumption")
     env.assume("walking_speed", kmh=p.speed_kmh)
     env.assume("underserved_rule", n=need, total=len(r.mapped))
@@ -163,7 +163,7 @@ def underserved(env: Env, p: UnderservedParams) -> None:
     order = sorted(range(len(rows)), key=lambda i: (-rows[i][2], -rows[i][3]))
     env.metric("underserved_zones", len(rows), "count")
     env.table("underserved_zones", [("zone", "count"), ("place", "text"), (noun, "count"), ("area", "m2"), ("missing_most", "category"), ("missing_share", "pct")], [[k + 1, *rows[i][1:]] for k, i in enumerate(order[:15])])
-    env.table("missing_by_category", [("category", "category"), (noun, "count"), ("share", "pct")], [[c, int(lacks[k].sum()), float(lacks[k].mean() * 100)] for k, c in enumerate(r.mapped)])
+    env.table("missing_by_category", [("category", "category"), (noun, "count"), ("lacking_share", "pct")], [[c, int(lacks[k].sum()), float(lacks[k].mean() * 100)] for k, c in enumerate(r.mapped)])
     env.geo = collection([feature(env.lonlat(shapely.simplify(shapes[i], 1)), value=rows[i][2], name=str(k + 1)) for k, i in enumerate(order)], "value", "count", unit="count", title=f"{noun}_underserved")
 
 
