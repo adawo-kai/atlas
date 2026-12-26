@@ -35,6 +35,7 @@ PERMISSIONS = {
     "map.edit": {"owner", "admin", "planner", "editor"},
     "data.edit": {"owner", "admin", "planner", "editor"},
     "scenario.edit": {"owner", "admin", "planner", "editor"},
+    "scenario.approve": {"owner", "admin", "planner"},
     "workspace.create": {"owner", "admin", "planner"},
     "workspace.manage": {"owner", "admin"},
     "members.manage": {"owner", "admin"},

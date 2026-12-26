@@ -1,7 +1,7 @@
 """Two-step sign-in: six-digit codes of an authenticator app (RFC 6238: SHA-1, 30 seconds) and one-time recovery codes.
 
-The secret has to be readable for the server, so it is stored as it is: whoever can read the database or a backup of it can make codes, but still
-needs the password, of which only the argon2 hash is stored. Recovery codes are random 80-bit values, only their digests are stored.
+The secret has to be readable for the server, so it is encrypted with a key that is outside the database (vault.py): a copy of the database alone
+gives no codes. Recovery codes are random 80-bit values, only their digests are stored.
 """
 import base64
 import hashlib
@@ -14,6 +14,7 @@ from urllib.parse import quote
 import segno
 from sqlalchemy.orm import Session
 
+from . import vault
 from .errors import AtlasError
 from .models import User
 from .security import token_hash
@@ -23,6 +24,18 @@ STEP_S, RECOVERY_CODES = 30, 10
 
 def new_secret() -> str:
     return base64.b32encode(secrets.token_bytes(20)).decode()
+
+
+def _owner(user: User) -> str:
+    return f"totp:{user.id}"
+
+
+def seal(user: User, secret: str) -> str:
+    return vault.seal(secret, _owner(user))
+
+
+def secret_of(user: User, offered: bool = False) -> str:
+    return vault.reveal(user.totp_offered if offered else user.totp_secret, _owner(user))
 
 
 def code_at(secret: str, step: int) -> str:
@@ -63,7 +76,7 @@ def spend(db: Session, user: User, code: str) -> None:
     db.refresh(user, with_for_update=True)
     code = "".join(c for c in code if c.isalnum()).lower()
     if user.totp_secret and len(code) == 6 and code.isascii() and code.isdigit():
-        if step := matching_step(user.totp_secret, code, user.totp_last_step):
+        if step := matching_step(secret_of(user), code, user.totp_last_step):
             user.totp_last_step = step
             return
     elif (digest := token_hash(code)) in (user.recovery_hashes or []):

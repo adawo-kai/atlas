@@ -8,13 +8,14 @@ import time
 import uuid
 from urllib.parse import urlsplit
 
-from fastapi import APIRouter, FastAPI, HTTPException
+from fastapi import APIRouter, FastAPI, HTTPException, Request
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse
 from sqlalchemy import select, text
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from . import texts
-from .access import COOKIE, DB, PERMISSIONS
+from . import events, texts
+from .access import COOKIE, DB, PERMISSIONS, client_ip
 from .api import analysis, assistant, auth, collaboration, data, maps, organizations, scenarios, workspaces
 from .config import settings
 from .errors import install
@@ -94,6 +95,7 @@ class Guard:
 
         try:
             if method not in SAFE and not self._same_site(headers):
+                await run_in_threadpool(events.record, "refused_cross_site", None, client_ip(Request(scope)), request_id, path=path[:200], method=method)
                 return await refuse(403, "cross_site", "The request did not come from ATLAS")
             length = headers.get(b"content-length", b"0")
             if not length.isdigit() or int(length) > limit:
@@ -109,8 +111,9 @@ class Guard:
                         await self.app(scope, counted, out)
                 finally:
                     self.turns.leave(key)
-        except Exception:
+        except Exception as e:
             log.exception("request %s failed: %s %s", request_id, method, path)
+            await run_in_threadpool(events.record, "server_error", None, None, request_id, path=path[:200], method=method, error=type(e).__name__)
             if state["status"] == 500:
                 await refuse(500, "internal_error", "An unexpected error. It is written to the server log.")
         finally:

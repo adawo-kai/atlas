@@ -6,6 +6,7 @@ progress report renews. A worker that dies loses the lease and the job is taken 
 import logging
 import os
 import signal
+import sys
 import threading
 import time
 import uuid
@@ -15,7 +16,7 @@ from sqlalchemy import delete, or_, select, update
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
-from . import storage
+from . import backup, events, storage
 from .ai import agents
 from .analytics import registry
 from .config import settings
@@ -34,6 +35,7 @@ from .models import (
     Organization,
     RateBucket,
     Report,
+    SystemEvent,
     TileCache,
     UserSession,
     Workspace,
@@ -173,6 +175,7 @@ def run_job(job_id: uuid.UUID, attempt: int) -> str:
     except Exception:
         log.exception("job %s failed", job_id)
         code, message, retry = "internal_error", "An unexpected error. It is written to the server log.", False
+        events.record("job_error", job_id=str(job_id), error=type(sys.exception()).__name__)
     with session_scope() as db:
         job = db.scalar(select(Job).where(Job.id == job_id, Job.attempts == attempt).with_for_update())
         if job and job.status == "running":
@@ -199,6 +202,7 @@ def clean_up() -> None:
     with session_scope() as db:
         db.execute(delete(UserSession).where(UserSession.expires_at < now))
         db.execute(delete(RateBucket).where(RateBucket.window < now - timedelta(days=1)))
+        db.execute(delete(SystemEvent).where(SystemEvent.created_at < now - timedelta(days=events.KEEP_DAYS)))
         db.execute(delete(TileCache).where(TileCache.created_at < now - timedelta(days=TILE_DAYS)))
         stale = select(Job).where(Job.kind == "import", Job.status == "failed", Job.finished_at < now - timedelta(days=FAILED_UPLOAD_DAYS), Job.payload.has_key("file_key"))
         for job in db.scalars(stale):
@@ -209,6 +213,13 @@ def clean_up() -> None:
             db.execute(delete(Job).where(Job.org_id == org.id, Job.finished_at < limit))
             db.execute(delete(AuditLog).where(AuditLog.org_id == org.id, AuditLog.created_at < limit))
             db.execute(delete(Conversation).where(Conversation.updated_at < limit, Conversation.workspace_id.in_(select(Workspace.id).where(Workspace.org_id == org.id))))
+
+
+def _backup() -> None:
+    try:
+        backup.auto()
+    except Exception as e:  # recorded and told to the owners by backup.py
+        log.error("automatic backup: %s", e if isinstance(e, backup.BackupError) else type(e).__name__)
 
 
 def _lane(kinds, stop: threading.Event) -> None:
@@ -243,6 +254,7 @@ def main() -> None:
                 clean_up()
             except Exception:
                 log.exception("clean up failed")
+            threading.Thread(target=_backup, daemon=True).start()
             next_cleanup = time.monotonic() + 3600
         stop.wait(1)
     log.info("stopping, waiting for running jobs")

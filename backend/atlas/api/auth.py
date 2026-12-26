@@ -8,11 +8,11 @@ from pydantic import AfterValidator, StringConstraints
 from sqlalchemy import delete, func, select
 from sqlalchemy.exc import IntegrityError
 
-from .. import ratelimit, twofactor
+from .. import events, ratelimit, twofactor
 from ..access import COOKIE, DB, CurrentUser, client_ip, permissions_of
 from ..config import settings
 from ..errors import AtlasError, not_found
-from ..models import AuditLog, Invitation, Membership, Notification, Organization, User, UserSession, Workspace, WorkspaceMember
+from ..models import AuditLog, Invitation, Membership, Notification, Organization, SystemEvent, User, UserSession, Workspace, WorkspaceMember
 from ..security import hash_password, new_token, token_hash, verify_password
 from .common import Body, Email, Name, iso
 
@@ -71,10 +71,14 @@ class TwoStepOff(TwoStepStart):
     code: Code
 
 
+def _agent(request: Request) -> str:
+    return (request.headers.get("user-agent") or "")[:300]
+
+
 def _start_session(db: DB, request: Request, response: Response, user: User) -> None:
     token = new_token()
     days = settings().session_days
-    db.add(UserSession(user_id=user.id, token_hash=token_hash(token), user_agent=(request.headers.get("user-agent") or "")[:300], expires_at=datetime.now(UTC) + timedelta(days=days)))
+    db.add(UserSession(user_id=user.id, token_hash=token_hash(token), user_agent=_agent(request), expires_at=datetime.now(UTC) + timedelta(days=days)))
     response.set_cookie(COOKIE, token, max_age=days * 86400, httponly=True, samesite="lax", secure=settings().cookie_secure, path="/")
 
 
@@ -132,17 +136,30 @@ def register(body: Register, request: Request, response: Response, db: DB):
 
 @router.post("/auth/login")
 def login(body: Login, request: Request, response: Response, db: DB):
-    ratelimit.hit("login_ip", client_ip(request))
-    ratelimit.hit("login", body.email)
+    ip = client_ip(request)
     user = db.scalar(select(User).where(User.email == body.email))
+    known = user.id if user else None  # an address that nobody has is not written down
+    try:
+        ratelimit.hit("login_ip", ip)
+        ratelimit.hit("login", body.email)
+    except AtlasError:
+        events.record("sign_in_blocked", known, ip)
+        raise
     if not verify_password(body.password, user.password_hash if user else None):
+        events.record("sign_in_failed", known, ip)
         raise AtlasError("bad_credentials", "The email or the password is wrong", 401)
     if user.totp_secret:
         if not body.code:
             raise AtlasError("code_required", "Enter the code of the authenticator app", 401)
-        ratelimit.hit("code", str(user.id))
-        twofactor.spend(db, user, body.code)
+        try:
+            ratelimit.hit("code", str(user.id))
+            twofactor.spend(db, user, body.code)
+        except AtlasError as e:
+            db.rollback()  # lets go of the row of the account, which the record refers to
+            events.record("code_failed", known, ip, code=e.code)
+            raise
     _start_session(db, request, response, user)
+    db.add(SystemEvent(kind="sign_in", user_id=user.id, ip=ip, data={"agent": _agent(request)}))
     return _me(db, user)
 
 
@@ -172,10 +189,12 @@ def update_me(body: Profile, db: DB, user: CurrentUser):
 def change_password(body: PasswordChange, request: Request, db: DB, user: CurrentUser):
     _know_password(user, body.current)
     user.password_hash = hash_password(body.new)
+    db.add(SystemEvent(kind="password_changed", user_id=user.id, ip=client_ip(request)))
     db.execute(delete(UserSession).where(UserSession.user_id == user.id, UserSession.token_hash != token_hash(request.cookies[COOKIE])))
 
 
 def _record(db: DB, user: User, action: str) -> None:
+    db.add(SystemEvent(kind=action.removeprefix("user."), user_id=user.id))
     for org_id in db.scalars(select(Membership.org_id).where(Membership.user_id == user.id)):
         db.add(AuditLog(org_id=org_id, user_id=user.id, action=action, subject_type="user", subject_id=str(user.id), data={}))
 
@@ -192,8 +211,9 @@ def two_step_start(body: TwoStepStart, db: DB, user: CurrentUser):
     _know_password(user, body.password)
     if user.totp_secret:
         raise AtlasError("two_step_on", "Two-step sign-in is already on", 409)
-    user.totp_offered = twofactor.new_secret()
-    return twofactor.offer(user.totp_offered, user.email)
+    secret = twofactor.new_secret()
+    user.totp_offered = twofactor.seal(user, secret)
+    return twofactor.offer(secret, user.email)
 
 
 @router.post("/auth/two-step/confirm")
@@ -203,7 +223,7 @@ def two_step_confirm(body: TwoStepConfirm, request: Request, db: DB, user: Curre
     db.refresh(user, with_for_update=True)
     if user.totp_secret or not user.totp_offered:
         raise AtlasError("two_step_not_started", "Start again", 409)
-    step = twofactor.matching_step(user.totp_offered, "".join(body.code.split()))
+    step = twofactor.matching_step(twofactor.secret_of(user, offered=True), "".join(body.code.split()))
     if step is None:
         raise AtlasError("bad_code", "The code is wrong or was already used", 403)
     user.totp_secret, user.totp_offered, user.totp_last_step = user.totp_offered, None, step
@@ -230,6 +250,13 @@ def sessions(request: Request, db: DB, user: CurrentUser):
     current = token_hash(request.cookies[COOKIE])
     rows = db.scalars(select(UserSession).where(UserSession.user_id == user.id, UserSession.expires_at > datetime.now(UTC)).order_by(UserSession.created_at.desc()))
     return {"items": [{"id": str(s.id), "user_agent": s.user_agent, "created_at": iso(s.created_at), "current": s.token_hash == current} for s in rows]}
+
+
+@router.get("/auth/activity")
+def my_activity(db: DB, user: CurrentUser):
+    """Sign-ins to this account, good and bad, so that a person can notice a stranger."""
+    rows = db.scalars(select(SystemEvent).where(SystemEvent.user_id == user.id, SystemEvent.kind.in_(events.SIGN_IN)).order_by(SystemEvent.id.desc()).limit(30))
+    return {"items": [{"id": e.id, "kind": e.kind, "ip": e.ip, "agent": e.data.get("agent"), "created_at": iso(e.created_at)} for e in rows]}
 
 
 @router.delete("/auth/sessions/{session_id}", status_code=204)

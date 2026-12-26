@@ -1,7 +1,7 @@
 """ATLAS local control: python scripts/dev.py <command>
 
   setup      create .env, the local database cluster, roles, both databases, and run the migrations
-  start      start the database, API (8010), worker and web app (3010) in the background; makes a backup when the last one is older than a day
+  start      start the database, API (8010), worker and web app (3010) in the background; the worker makes and checks a backup every day
   stop       stop everything this script started
   status     show what is running
   db-start / db-stop
@@ -9,12 +9,15 @@
   seed       create the demonstration organization (safe to repeat; add --ru for Russian)
   reset-demo delete and recreate only the demonstration organization
   test       run the backend tests
-  backup     write a pg_dump archive to .local/backups. Such archives are never deleted by this script
-  auto-backup  the same, called by start: only the last 7 automatic archives are kept
-  check-backup [file]  restore an archive (the newest by default) into a separate database, compare the numbers of rows, remove that database
+  backup     make an encrypted archive of the database and the uploaded files in .local/backups. Such archives are never deleted
+  backups    list the archives
+  check-backup [file]  restore an archive (the newest by default) into a separate database, compare every table and file, remove that database
+  export-key <file>    save the keys to a file, for a USB stick or a password manager. Without the key no archive can be opened
+  restore <file> [--replace]  restore beside the working data; with --replace (after "stop" and "db-start") it takes the place of the working data, which is renamed and kept
 
 The database is the portable PostgreSQL in .local/pgsql. With Docker use docker compose instead.
 """
+import base64
 import os
 import secrets
 import socket
@@ -44,6 +47,23 @@ def read_env():
     return {k.strip(): v.strip() for k, v in pairs}
 
 
+def ensure_keys():
+    """Keys for secrets in the database and for archives. An existing key is never replaced: what was closed with it could not be opened again."""
+    have, new = read_env(), []
+    for name in ("ATLAS_SECRET_KEYS", "ATLAS_BACKUP_KEY"):
+        if not have.get(name):
+            new.append(f"{name}={base64.urlsafe_b64encode(secrets.token_bytes(32)).decode()}")
+    if new and (ROOT / ".env").exists():
+        text = (ROOT / ".env").read_text("utf-8")
+        with open(ROOT / ".env", "a", encoding="utf-8", newline="\n") as f:
+            f.write(("" if text.endswith("\n") else "\n") + "\n".join(new) + "\n")
+        print("made encryption keys in .env. Save a copy outside this computer: python scripts/dev.py export-key <file>")
+
+
+def paths():
+    return [Path(a).resolve() for a in sys.argv[2:3]]
+
+
 def listening(port):
     with socket.socket() as s:
         s.settimeout(0.4)
@@ -61,6 +81,7 @@ def setup():
         text = (ROOT / ".env.example").read_text("utf-8")
         env_file.write_text(text.replace("CHANGE_ME_APP", app).replace("CHANGE_ME_ADMIN", admin), "utf-8")
         print("created .env with random database passwords")
+    ensure_keys()
     env = read_env()
     if not PGDATA.exists():
         pw = LOCAL / "tmp" / "pw"
@@ -107,6 +128,7 @@ def db_stop():
 
 
 def migrate():
+    ensure_keys()
     run(PY, "-m", "alembic", "upgrade", "head", cwd=BACKEND)
 
 
@@ -136,6 +158,7 @@ def alive(pid):
 
 
 def start():
+    ensure_keys()
     if PGDATA.exists():
         db_start()
     spawn("api", [PY, "-m", "uvicorn", "atlas.main:app", "--host", "127.0.0.1", "--port", API_PORT, "--no-server-header"], BACKEND)
@@ -147,9 +170,6 @@ def start():
     for _ in range(60):
         if listening(API_PORT) and listening(WEB_PORT):
             print(f"ATLAS is ready: http://127.0.0.1:{WEB_PORT}")
-            last = newest_backup()
-            if PGDATA.exists() and (not last or time.time() - last.stat().st_mtime > 86400):
-                spawn("backup", [PY, Path(__file__).resolve(), "auto-backup"], ROOT)
             return
         time.sleep(0.5)
     print("not ready after 30 s, see .local/run/*.log")
@@ -179,65 +199,16 @@ def status():
     print("worker:", "running" if pid.exists() and alive(int(pid.read_text())) else "stopped")
 
 
-BACKUPS, KEEP_AUTO = LOCAL / "backups", 7
-
-
-def newest_backup():
-    return max(BACKUPS.glob("atlas-*.dump"), key=lambda p: p.stat().st_mtime, default=None)
-
-
-def backup(prefix="atlas-"):
-    BACKUPS.mkdir(parents=True, exist_ok=True)
-    out = BACKUPS / time.strftime(f"{prefix}%Y%m%d-%H%M%S.dump")
-    part = out.with_suffix(".part")  # an interrupted archive must not look like a good one
-    env = {**os.environ, "PGPASSWORD": read_env()["ATLAS_DB_APP_PASSWORD"]}
-    try:
-        # Ready map tiles are left out, they draw themselves again.
-        run(exe("pg_dump"), "-h", "127.0.0.1", "-p", PGPORT, "-U", "atlas", "-Fc", "--exclude-table-data=tile_cache", "-f", part, "atlas", env=env)
-        run(exe("pg_restore"), "--list", part, stdout=subprocess.DEVNULL)
-        part.replace(out)
-    finally:
-        part.unlink(missing_ok=True)
-    print(f"{out} ({out.stat().st_size // 1024} KB). Uploaded files are in storage/, copy that folder too.")
-
-
-def auto_backup():
-    backup("atlas-auto-")
-    for old in sorted(BACKUPS.glob("atlas-auto-*.dump"))[:-KEEP_AUTO]:
-        old.unlink()
-
-
-def check_backup():
-    file = Path(sys.argv[2]) if len(sys.argv) > 2 else newest_backup()
-    if not file or not file.exists():
-        sys.exit("There is no archive, make one with: python scripts/dev.py backup")
-    name = "atlas_restore_check"
-    where = ("-h", "127.0.0.1", "-p", PGPORT, "-U", "atlas_admin")
-    env = {**os.environ, "PGPASSWORD": read_env()["ATLAS_DB_ADMIN_PASSWORD"]}
-
-    def sql(db, statement):
-        return run(exe("psql"), *where, "-d", db, "-v", "ON_ERROR_STOP=1", "-Atqc", statement, env=env, capture_output=True, text=True).stdout
-
-    def rows(db):
-        tables = sql(db, "select tablename from pg_tables where schemaname = 'public' and tablename not in ('spatial_ref_sys', 'tile_cache') order by 1").split()
-        return dict(line.split("|") for line in sql(db, " union all ".join(f"select '{t}', count(*) from {t}" for t in tables)).split())
-
-    sql("postgres", f"drop database if exists {name}")
-    sql("postgres", f"create database {name} owner atlas")
-    try:
-        run(exe("pg_restore"), *where, "--exit-on-error", "-d", name, file, env=env)
-        saved, now = rows(name), rows("atlas")
-    finally:
-        sql("postgres", f"drop database if exists {name}")
-    print(f"{file.name}: restored, {len(saved)} tables, {sum(map(int, saved.values()))} rows")
-    different = {t: (saved.get(t), n) for t, n in now.items() if saved.get(t) != n}
-    print("The working database has the same number of rows in every table." if not different else
-          "Different from the working database, which is normal when people worked after the backup:\n" + "\n".join(f"  {t}: {a} in the archive, {b} now" for t, (a, b) in different.items()))
+def backup_tool(*args):
+    """Archives are made and opened by backend/atlas/backup.py, the same code that the worker runs every day."""
+    db_start()
+    ensure_keys()
+    sys.exit(run(PY, "-m", "atlas.backup", *args, cwd=BACKEND, check=False).returncode)
 
 
 COMMANDS = {
-    "auto-backup": auto_backup, "check-backup": check_backup,
-    "setup": setup, "start": start, "stop": stop, "status": status, "db-start": db_start, "db-stop": db_stop, "migrate": migrate, "backup": backup,
+    "check-backup": lambda: backup_tool("check", *paths()), "backups": lambda: backup_tool("list"), "export-key": lambda: backup_tool("export-key", *paths()), "restore": lambda: backup_tool("restore", *paths(), *sys.argv[3:]),
+    "setup": setup, "start": start, "stop": stop, "status": status, "db-start": db_start, "db-stop": db_stop, "migrate": migrate, "backup": lambda: backup_tool("create"),
     "seed": lambda: run(PY, "-m", "atlas.demo.seed", *sys.argv[2:], cwd=BACKEND),
     "reset-demo": lambda: run(PY, "-m", "atlas.demo.seed", "--reset", *sys.argv[2:], cwd=BACKEND),
     "test": lambda: run(PY, "-m", "pytest", *sys.argv[2:], cwd=BACKEND),

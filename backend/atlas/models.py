@@ -62,8 +62,8 @@ class User(Stamped, Base):
     units: Mapped[str] = mapped_column(String(8), default="metric")
     timezone: Mapped[str] = mapped_column(String(64), default="UTC")
     # Two-step sign-in (twofactor.py). The secret is set once the person has shown a right code.
-    totp_secret: Mapped[str | None] = mapped_column(String(64))
-    totp_offered: Mapped[str | None] = mapped_column(String(64))
+    totp_secret: Mapped[str | None] = mapped_column(String(255))
+    totp_offered: Mapped[str | None] = mapped_column(String(255))
     totp_last_step: Mapped[int | None] = mapped_column(BigInteger)  # a code works once
     recovery_hashes: Mapped[list | None]
 
@@ -154,7 +154,7 @@ class Dataset(Stamped, Base):
     origin: Mapped[str] = mapped_column(String(12), default="imported")  # imported | manual
     is_synthetic: Mapped[bool] = mapped_column(Boolean, default=False)
     active_version_id: Mapped[uuid.UUID | None] = mapped_column(
-        ForeignKey("dataset_versions.id", ondelete="SET NULL", use_alter=True, name="fk_dataset_active_version"))
+        ForeignKey("dataset_versions.id", ondelete="SET NULL", use_alter=True, name="fk_dataset_active_version"), index=True)
     created_by: Mapped[uuid.UUID | None] = fk("users.id", "SET NULL")
 
 
@@ -227,6 +227,10 @@ class ImportError_(Base):
 
 class Layer(Stamped, Base):
     __tablename__ = "layers"
+    __table_args__ = (
+        CheckConstraint("opacity between 0 and 1", name="ck_layer_opacity"),
+        CheckConstraint("min_zoom between 0 and 24 and max_zoom between 0 and 24 and min_zoom < max_zoom", name="ck_layer_zoom"),
+    )
     id: Mapped[uuid.UUID] = pk()
     workspace_id: Mapped[uuid.UUID] = fk("workspaces.id")
     dataset_id: Mapped[uuid.UUID | None] = fk("datasets.id")
@@ -239,6 +243,23 @@ class Layer(Stamped, Base):
     visible: Mapped[bool] = mapped_column(Boolean, default=True)
     opacity: Mapped[float] = mapped_column(Float, default=1.0)
     position: Mapped[int] = mapped_column(Integer, default=0)
+    min_zoom: Mapped[float] = mapped_column(Float, default=0, server_default="0")
+    max_zoom: Mapped[float] = mapped_column(Float, default=24, server_default="24")
+    revision: Mapped[int] = mapped_column(Integer, default=1, server_default="1")  # grows with every edit of the settings
+    updated_by: Mapped[uuid.UUID | None] = fk("users.id", "SET NULL", index=False)
+
+
+class LayerSet(Stamped, Base):
+    """A saved configuration of all layers: order, visibility, styles, filters."""
+    __tablename__ = "layer_sets"
+    __table_args__ = (UniqueConstraint("workspace_id", "name"),)
+    id: Mapped[uuid.UUID] = pk()
+    workspace_id: Mapped[uuid.UUID] = fk("workspaces.id")
+    name: Mapped[str] = mapped_column(String(120))
+    description: Mapped[str | None] = mapped_column(Text)
+    layers: Mapped[list] = mapped_column(default=list)
+    revision: Mapped[int] = mapped_column(Integer, default=1, server_default="1")
+    created_by: Mapped[uuid.UUID | None] = fk("users.id", "SET NULL")
 
 
 class MapView(Base):
@@ -275,13 +296,19 @@ class Job(Base):
     finished_at: Mapped[datetime | None]
 
 
+SCENARIO_STATUS = ("draft", "review", "approved", "archived")
+
+
 class Scenario(Stamped, Base):
     __tablename__ = "scenarios"
+    __table_args__ = (CheckConstraint(one_of("status", SCENARIO_STATUS), name="ck_scenario_status"),)
     id: Mapped[uuid.UUID] = pk()
     workspace_id: Mapped[uuid.UUID] = fk("workspaces.id")
     name: Mapped[str] = mapped_column(String(160))
     description: Mapped[str | None] = mapped_column(Text)
     copied_from: Mapped[uuid.UUID | None] = fk("scenarios.id", "SET NULL")
+    status: Mapped[str] = mapped_column(String(12), default="draft", server_default="draft")
+    revision: Mapped[int] = mapped_column(Integer, default=1, server_default="1")  # grows with every change of the content
     created_by: Mapped[uuid.UUID | None] = fk("users.id", "SET NULL")
 
 
@@ -306,6 +333,7 @@ class ScenarioChange(Base):
         CheckConstraint("(op = 'add') = (target_ref is null)", name="ck_change_target"),
         CheckConstraint("op = 'remove' or geom is not null", name="ck_change_geom"),
         CheckConstraint("geom is null or ST_IsValid(geom)", name="ck_change_valid"),
+        UniqueConstraint("version_id", "key", name="uq_change_key"),
     )
     id: Mapped[uuid.UUID] = pk()
     version_id: Mapped[uuid.UUID] = fk("scenario_versions.id")
@@ -317,7 +345,28 @@ class ScenarioChange(Base):
     target_ref: Mapped[uuid.UUID | None] = mapped_column(index=True)  # features.id of the baseline object
     geom = mapped_column(Geometry("GEOMETRY", 4326, spatial_index=False))
     warnings: Mapped[list] = mapped_column(default=list)
+    key: Mapped[uuid.UUID] = mapped_column(default=uuid.uuid4, server_default=text("gen_random_uuid()"))  # the same in every version that holds a copy
+    original: Mapped[dict | None]  # {name, kind, category, props, geometry} of the object as it was when the change was made
     created_by: Mapped[uuid.UUID | None] = fk("users.id", "SET NULL")
+    created_at: Mapped[datetime] = mapped_column(server_default=func.now())
+    updated_by: Mapped[uuid.UUID | None] = fk("users.id", "SET NULL", index=False)
+    updated_at: Mapped[datetime | None]
+
+
+class ScenarioEvent(Base):
+    """The history of a scenario. Events of the open draft that carry before and after can be undone."""
+    __tablename__ = "scenario_events"
+    __table_args__ = (Index("ix_scenario_events_scenario", "scenario_id", "id"),)
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    scenario_id: Mapped[uuid.UUID] = fk("scenarios.id", index=False)
+    version_id: Mapped[uuid.UUID | None] = fk("scenario_versions.id")
+    user_id: Mapped[uuid.UUID | None] = fk("users.id", "SET NULL")
+    action: Mapped[str] = mapped_column(String(20))
+    key: Mapped[uuid.UUID | None]  # the change it is about
+    before: Mapped[dict | None]
+    after: Mapped[dict | None]
+    data: Mapped[dict] = mapped_column(default=dict)
+    undone: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("false"))
     created_at: Mapped[datetime] = mapped_column(server_default=func.now())
 
 
@@ -454,6 +503,37 @@ class AuditLog(Base):
     subject_id: Mapped[str | None] = mapped_column(String(60))
     data: Mapped[dict] = mapped_column(default=dict)
     created_at: Mapped[datetime] = mapped_column(server_default=func.now())
+
+
+class SystemEvent(Base):
+    """Security and reliability record of the server: sign-ins, refused requests, unexpected errors. Holds no passwords, codes or request bodies."""
+    __tablename__ = "system_events"
+    __table_args__ = (Index("ix_system_events_kind", "kind", "created_at"), Index("ix_system_events_user", "user_id", "created_at"))
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    kind: Mapped[str] = mapped_column(String(40))
+    user_id: Mapped[uuid.UUID | None] = fk("users.id", index=False)
+    ip: Mapped[str | None] = mapped_column(String(64))
+    request_id: Mapped[str | None] = mapped_column(String(20))
+    data: Mapped[dict] = mapped_column(default=dict)
+    created_at: Mapped[datetime] = mapped_column(server_default=func.now())
+
+
+class BackupRun(Base):
+    __tablename__ = "backup_runs"
+    id: Mapped[uuid.UUID] = pk()
+    status: Mapped[str] = mapped_column(String(12), default="running")  # running | succeeded | failed
+    file_name: Mapped[str | None] = mapped_column(String(200))
+    size_bytes: Mapped[int | None] = mapped_column(BigInteger)
+    sha256: Mapped[str | None] = mapped_column(String(64))
+    files: Mapped[int | None] = mapped_column(Integer)  # uploaded files inside
+    rows: Mapped[int | None] = mapped_column(BigInteger)
+    copied: Mapped[bool | None] = mapped_column(Boolean)  # null: no second place is set
+    error: Mapped[str | None] = mapped_column(String(300))
+    started_at: Mapped[datetime] = mapped_column(server_default=func.now(), index=True)
+    finished_at: Mapped[datetime | None]
+    checked_at: Mapped[datetime | None]
+    check_ok: Mapped[bool | None] = mapped_column(Boolean)
+    check_detail: Mapped[str | None] = mapped_column(String(300))
 
 
 class RateBucket(Base):

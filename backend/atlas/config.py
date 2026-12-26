@@ -16,6 +16,8 @@ class Settings(BaseSettings):
     storage_dir: Path = ROOT / "storage"
     session_days: int = 14
     cookie_secure: bool = False
+    # Keys for secrets in the database, the newest first (see vault.py). They must not be kept together with a copy of the database.
+    secret_keys: SecretStr = SecretStr("")
     allow_registration: bool = True
     registrations_per_hour: int = 10  # from one network address
     # Proxies whose X-Forwarded-For header is believed (the Next.js server in front of the API).
@@ -27,6 +29,15 @@ class Settings(BaseSettings):
     max_vertices_per_feature: int = 200_000
     job_lease_seconds: int = 300
     analysis_timeout_seconds: int = 120
+
+    backup_key: SecretStr = SecretStr("")  # without it no archive can be opened: keep a copy outside this computer
+    backup_dir: Path = ROOT / ".local" / "backups"
+    backup_copy_dir: Path | None = None  # a second place, best on another disk
+    backup_hours: int = 24  # the worker makes an archive when the last good one is older; 0 turns this off
+    backup_keep: int = 14  # automatic archives that are kept
+    pg_bin: Path | None = None  # folder with pg_dump and pg_restore; the portable PostgreSQL or PATH when empty
+    db_admin_url: SecretStr = SecretStr("")  # may create the database for the check of a restore
+    db_admin_password: SecretStr = SecretStr("")
 
     ai_provider: str = "local"  # local | anthropic
     ai_model: str = "claude-opus-5-6"
@@ -45,6 +56,8 @@ class Settings(BaseSettings):
     def _production_is_strict(self):
         if self.is_production and not self.cookie_secure:
             raise ValueError("ATLAS_COOKIE_SECURE must be true in production")
+        if self.is_production and not self.secret_keys.get_secret_value():
+            raise ValueError("ATLAS_SECRET_KEYS is required in production")
         if self.ai_provider not in ("local", "anthropic"):
             raise ValueError("ATLAS_AI_PROVIDER must be 'local' or 'anthropic'")
         if self.ai_provider == "anthropic" and not self.anthropic_api_key:

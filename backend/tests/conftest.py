@@ -19,6 +19,10 @@ def _test_url() -> str:
 os.environ["ATLAS_DATABASE_URL"] = _test_url()
 os.environ["ATLAS_ENV"] = "test"
 os.environ["ATLAS_AI_PROVIDER"] = "local"
+os.environ["ATLAS_SECRET_KEYS"] = "dGVzdC1rZXktdGVzdC1rZXktdGVzdC1rZXktdGVzdCE="  # only for tests
+os.environ["ATLAS_BACKUP_KEY"] = "YmFja3VwLWtleS1iYWNrdXAta2V5LWJhY2t1cC1rZXk="
+os.environ["ATLAS_BACKUP_DIR"] = tempfile.mkdtemp(prefix="atlas-test-backup-")
+os.environ["ATLAS_BACKUP_HOURS"] = "0"
 os.environ["ATLAS_STORAGE_DIR"] = tempfile.mkdtemp(prefix="atlas-test-")
 assert os.environ["ATLAS_DATABASE_URL"].split("?")[0].endswith("_test")
 
@@ -38,15 +42,40 @@ SRID = 32643
 X0, Y0 = 465000.0, 4746000.0  # south-west corner of the synthetic city, metres
 
 
+def _migration_round_trip(cfg, command):
+    """The newest migrations go back and forth over existing rows. A secret written before encryption is closed, and opened again on the way back."""
+    from atlas import vault
+    user, secret = uuid.uuid4(), "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP"
+
+    def stored():
+        with engine().connect() as c:
+            return c.execute(text("select totp_secret from users where id = :i"), {"i": user}).scalar_one()
+
+    engine().dispose()
+    command.downgrade(cfg, "0002")
+    with engine().begin() as c:
+        c.execute(text("insert into users(id, email, name, password_hash, totp_secret, locale, units, timezone) values (:i, :e, 'Old', 'x', :s, 'en', 'metric', 'UTC')"), {"i": user, "e": f"{user}@example.test", "s": secret})
+    engine().dispose()
+    command.upgrade(cfg, "head")
+    assert vault.is_sealed(stored()) and vault.reveal(stored(), f"totp:{user}") == secret
+    command.downgrade(cfg, "0002")
+    assert stored() == secret
+    command.upgrade(cfg, "head")
+    command.check(cfg)  # the models and the migrations describe the same schema
+
+
 def pytest_configure(config):
     if hasattr(config, "workerinput"):
         return  # only the main process prepares the database
+    import logging
+    logging.getLogger("alembic").setLevel(logging.WARNING)
     from alembic.config import Config
 
     from alembic import command
     cfg = Config(str(ROOT / "backend" / "alembic.ini"))
     cfg.set_main_option("script_location", str(ROOT / "backend" / "alembic"))
     command.upgrade(cfg, "head")
+    _migration_round_trip(cfg, command)
     with engine().begin() as c:
         c.execute(text("truncate " + ", ".join(t.name for t in Base.metadata.sorted_tables) + " restart identity cascade"))
     engine().dispose()
