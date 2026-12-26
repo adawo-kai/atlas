@@ -406,7 +406,7 @@ def restore(file: Path, replace: bool = False) -> dict:
         return {"database": fresh, "files": str(files), "manifest": manifest}
     engine().dispose()
     with _admin("postgres") as c:
-        if n := c.scalar(text("select count(*) from pg_stat_activity where datname = :d"), {"d": working}):
+        if n := c.scalar(text("select count(*) from pg_stat_activity where datname = :d and backend_type = 'client backend'"), {"d": working}):
             raise BackupError(f"The working database is in use by {n} connections. Stop ATLAS first. The restored data waits in {fresh}.")
         exists = c.scalar(text("select 1 from pg_database where datname = :d"), {"d": working})
         if exists:

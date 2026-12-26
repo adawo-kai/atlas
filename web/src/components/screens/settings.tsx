@@ -35,6 +35,7 @@ function Profile() {
   })
   const password = useMutation({ mutationFn: (body: { current: string; new: string }) => api('/auth/password', { body }), onSuccess: () => { say(t('settings.passwordSaved')); void sessions.refetch() } })
   const sessions = useQuery({ queryKey: ['sessions'], queryFn: () => api<{ items: { id: string; user_agent: string; created_at: string; current: boolean }[] }>('/auth/sessions') })
+  const signins = useQuery({ queryKey: ['signins'], queryFn: () => api<{ items: { id: number; kind: string; ip: string | null; agent: string | null; created_at: string }[] }>('/auth/activity') })
   const end = useMutation({ mutationFn: (id: string) => api(`/auth/sessions/${id}`, { method: 'DELETE' }), onSuccess: () => sessions.refetch() })
   const zones = Intl.supportedValuesOf('timeZone')
   return (
@@ -63,10 +64,15 @@ function Profile() {
         <section className="panel stack"><h2>{t('settings.sessions')}</h2>
           <Load of={sessions} height={80}>{(d) => <ul className="list">{d.items.map((s) => <li key={s.id} className="row between"><span style={{ minWidth: 0 }}><span className="clip" style={{ display: 'block' }} title={s.user_agent}>{browser(s.user_agent)}</span><span className="small muted">{f.time(s.created_at)}</span></span>{s.current ? <Pill tone="positive">{t('settings.thisDevice')}</Pill> : <Button tone="danger" onClick={() => end.mutate(s.id)}>{t('settings.end')}</Button>}</li>)}</ul>}</Load>
         </section>
+        <section className="panel stack"><h2>{t('signins.title')}</h2><p className="small muted">{t('signins.text')}</p>
+          <Load of={signins} height={80}>{(d) => <ul className="list" style={{ maxHeight: 320, overflow: 'auto' }}>{d.items.map((e) => <li key={e.id} className="row between top"><span><span className={BAD.includes(e.kind) ? 'down' : ''}>{t.has(`event.${e.kind}`) ? t(`event.${e.kind}`) : e.kind}</span><span className="small muted" style={{ display: 'block' }}>{[e.agent && browser(e.agent), e.ip].filter(Boolean).join(', ')}</span></span><time className="small muted" style={{ whiteSpace: 'nowrap' }}>{f.time(e.created_at)}</time></li>)}</ul>}</Load>
+        </section>
       </div>
     </div>
   )
 }
+
+const BAD = ['sign_in_failed', 'code_failed', 'sign_in_blocked']
 
 /** Two-step sign-in: password, then the QR code and a first code of the app, then the recovery codes, which are shown once. */
 function TwoStep({ onChange }: { onChange: () => void }) {
@@ -233,6 +239,33 @@ interface Admin {
   members: number; workspaces: number; datasets: number; features: number; jobs: Record<string, number>; oldest_queued_at: string | null
   failed_jobs: { id: string; kind: string; workspace: string; error: string | null; created_at: string }[]
   ai: { provider: string; model: string | null; usage_30_days: { provider: string; model: string | null; requests: number; input_tokens: number | null; output_tokens: number | null }[] }; limits: { max_upload_mb: number; max_features_per_import: number; retention_days: number }
+  safety: { backup: { last_good: Copy | null; last: Copy | null; every_hours: number; second_place: boolean; encrypted: boolean; overdue: boolean; failed_30_days: number }; errors_7_days: number; refused_7_days: number; events: { id: number; kind: string; user: string; created_at: string }[] }
+}
+interface Copy { at: string; status: string; size_bytes: number | null; copied: boolean | null; error: string | null; checked_at: string | null; check_ok: boolean | null }
+
+function Safety({ s }: { s: Admin['safety'] }) {
+  const t = useTranslations()
+  const f = useFormat()
+  const b = s.backup, good = b.last_good
+  return (
+    <div className="cols">
+      <section className="panel stack tight" data-testid="backups"><div className="row between"><h2>{t('safety.backups')}</h2><Pill tone={b.overdue || !good ? 'negative' : 'positive'}>{t(!good ? 'safety.never' : b.overdue ? 'safety.overdue' : 'safety.fresh')}</Pill></div>
+        <dl className="facts">
+          <dt>{t('safety.last')}</dt><dd>{good ? `${f.time(good.at)}${good.size_bytes ? `, ${f.number(good.size_bytes / 1048576, 1)} MB` : ''}` : '–'}</dd>
+          <dt>{t('safety.checked')}</dt><dd>{good?.checked_at ? `${t(good.check_ok ? 'safety.checkOk' : 'safety.checkBad')}, ${f.time(good.checked_at)}` : t('safety.notChecked')}</dd>
+          <dt>{t('safety.every')}</dt><dd>{b.every_hours ? t('safety.hours', { n: b.every_hours }) : t('safety.byHand')}</dd>
+          <dt>{t('safety.encrypted')}</dt><dd>{t(b.encrypted ? 'safety.yes' : 'safety.no')}</dd>
+          <dt>{t('safety.failures')}</dt><dd className="num">{b.failed_30_days}</dd>
+        </dl>
+        {!b.second_place && <p className="note warning">{t('safety.onePlace')}</p>}
+        {b.last?.status === 'failed' && b.last.error && <p className="small down">{b.last.error}</p>}
+      </section>
+      <section className="panel stack tight"><h2>{t('safety.events')}</h2>
+        <dl className="facts"><dt>{t('safety.errors')}</dt><dd className="num">{s.errors_7_days}</dd><dt>{t('safety.refused')}</dt><dd className="num">{s.refused_7_days}</dd></dl>
+        {s.events.length ? <ul className="list" style={{ maxHeight: 240, overflow: 'auto' }}>{s.events.map((e) => <li key={e.id} className="row between top"><span>{e.user}: {t.has(`event.${e.kind}`) ? t(`event.${e.kind}`) : e.kind}</span><time className="small muted" style={{ whiteSpace: 'nowrap' }}>{f.time(e.created_at)}</time></li>)}</ul> : <p className="muted">{t('safety.quiet')}</p>}
+      </section>
+    </div>
+  )
 }
 function AdminTab({ org }: { org: string }) {
   const t = useTranslations()
@@ -250,6 +283,7 @@ function AdminTab({ org }: { org: string }) {
               <section className="panel stack tight"><h2>{t('admin.ai')}</h2><p>{a.ai.provider === 'local' ? t('copilot.local') : t('copilot.external', { model: a.ai.model ?? a.ai.provider })}</p>{a.ai.usage_30_days.length > 0 && <ul className="list">{a.ai.usage_30_days.map((u) => <li key={`${u.provider}${u.model}`}>{t('admin.usage', { model: u.model ?? u.provider, n: u.requests, input: f.number(u.input_tokens ?? 0), output: f.number(u.output_tokens ?? 0) })}</li>)}</ul>}</section>
               <section className="panel stack tight"><h2>{t('admin.limits')}</h2><dl className="facts"><dt>{t('admin.upload')}</dt><dd>{a.limits.max_upload_mb} MB</dd><dt>{t('admin.records')}</dt><dd className="num">{f.number(a.limits.max_features_per_import)}</dd><dt>{t('org.retention')}</dt><dd>{a.limits.retention_days}</dd></dl></section>
             </div>
+            <Safety s={a.safety} />
             {a.failed_jobs.length > 0 && <section className="stack tight"><h2>{t('admin.failed')}</h2><ul className="list">{a.failed_jobs.map((j) => <li key={j.id}>{t(`jobs.${j.kind}`)}, {j.workspace} <span className="small muted">{f.time(j.created_at)}</span><div className="small down">{j.error}</div></li>)}</ul></section>}
           </>
         )}

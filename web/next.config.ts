@@ -4,6 +4,7 @@ import createNextIntlPlugin from 'next-intl/plugin'
 const api = process.env.ATLAS_API_URL ?? 'http://127.0.0.1:8010'
 
 const config: NextConfig = {
+  distDir: process.env.ATLAS_WEB_DIST ?? '.next', // a second build can be tried while the first one is serving
   poweredByHeader: false,
   reactStrictMode: true,
   // The browser talks to one origin. The API is never open to other sites, so it needs no CORS.

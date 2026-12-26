@@ -17,12 +17,14 @@ export interface Job {
   result: Record<string, unknown> | null; error_code: string | null; error: string | null; attempts: number; created_at: string; started_at: string | null; finished_at: string | null
   dataset_id: string | null; user: string | null; can_retry: boolean
 }
-export interface LayerStyle { color?: string | null; outline?: string | null; width?: number | null; radius?: number | null; extrude?: boolean | null; label?: boolean | null }
+export interface LayerStyle { color?: string | null; outline?: string | null; width?: number | null; radius?: number | null; extrude?: boolean | null; label?: boolean | null; dash?: boolean | null }
 export interface Layer {
   id: string; name: string; description: string | null; group: string; category: string | null; filter: { kinds?: string[]; name?: string } | null; style: LayerStyle; visible: boolean; opacity: number; position: number
+  min_zoom: number; max_zoom: number; revision: number; updated_at: string; geometry?: Partial<Record<'point' | 'line' | 'polygon', number>>
   dataset_id: string | null; run_id: string | null; version_id: string | null; count: number | null; kinds: { kind: string | null; count: number }[]
   source: { dataset: string; provider: string | null; attribution: string | null; license: string | null; synthetic: boolean } | null
 }
+export interface LayerSet { id: string; name: string; description: string | null; revision: number; layers: { id: string; name: string; visible: boolean }[]; created_by: string | null; updated_at: string }
 export interface Version {
   id: string; number: number; observed_on: string | null; file_name: string | null; file_sha256: string | null; source_srid: number | null; feature_count: number; rejected_count: number; repaired_count: number
   geometry_types: { type: string; count: number }[] | null; bbox: BBox | null; created_at: string; active: boolean
@@ -60,12 +62,19 @@ export interface MapObject {
 }
 export interface Warning { code: string; count?: number }
 export interface Change {
-  id: string; op: 'add' | 'modify' | 'remove'; category: string; kind: string | null; name: string | null; props: { levels: string | null; note: string | null }; target_id: string | null; geometry: Geometry | null; measures: Measures | null; warnings: Warning[]; created_at: string
+  id: string; key: string; op: 'add' | 'modify' | 'remove'; category: string; kind: string | null; name: string | null; props: { levels: string | null; note: string | null }; target_id: string | null; geometry: Geometry | null; measures: Measures | null; warnings: Warning[]
+  original: { name: string | null; kind: string | null; category: string; props: { levels: string | null; note: string | null }; geometry: Geometry; measures: Measures } | null
+  created_at: string; created_by: string | null; updated_at: string | null; updated_by: string | null; state: string; shape: string
 }
+export type PlanStatus = 'draft' | 'review' | 'approved' | 'archived'
+export interface Step { action: string; name: string | null; category: string | null }
+export interface PlanEvent { id: number; action: string; user: string | null; version: number | null; name: string | null; category: string | null; op: string | null; fields: string[]; undone: boolean; data: Record<string, unknown>; created_at: string }
+export interface PlanHead { scenario_id: string; name: string; status: PlanStatus; version_id: string; number: number; draft: boolean; note: string | null }
+export interface PlanDifference { left: PlanHead; right: PlanHead; same: number; different: { left: Change; right: Change; fields: string[] }[]; only_left: Change[]; only_right: Change[] }
 export interface ScenarioVersion { id: string; number: number; note: string | null; draft: boolean; saved_at: string | null; saved_by: string | null; changes: number }
-export interface Scenario { id: string; name: string; description: string | null; created_at: string; updated_at: string; created_by: string | null; copied_from: string | null; versions: ScenarioVersion[] }
-export interface ScenarioDetail extends Scenario { current: VersionDetail }
-export interface VersionDetail { id: string; scenario_id: string; number: number; note: string | null; draft: boolean; saved_at: string | null; changes: Change[]; before: FeatureCollection; missing_targets: number }
+export interface Scenario { id: string; name: string; description: string | null; status: PlanStatus; revision: number; created_at: string; updated_at: string; created_by: string | null; copied_from: string | null; versions: ScenarioVersion[] }
+export interface ScenarioDetail extends Scenario { current: VersionDetail; undo: Step | null; redo: Step | null }
+export interface VersionDetail { id: string; scenario_id: string; number: number; note: string | null; draft: boolean; saved_at: string | null; changes: Change[]; before: FeatureCollection; missing_targets: number; baseline: { dataset: string; version: number; observed_on: string | null }[] }
 export interface Activity { id: number; action: string; user: string | null; subject_type: string | null; subject_id: string | null; data: Record<string, unknown>; created_at: string }
 export interface Report {
   id: string; kind: string; title: string; locale: string; status: Job['status']; error: string | null; created_at: string; created_by: string | null; job_id: string | null; progress: number | null; step: string | null; summary: string[]; area: string | null

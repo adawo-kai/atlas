@@ -13,10 +13,11 @@ import { PageHead } from './shell'
 import { Button, Dialog, Empty, ErrorNote, Input, JobPill, Load, Select } from './ui'
 
 export const FACILITIES = ['school', 'healthcare', 'park', 'transit_stop', 'public_facility', 'public_space'] as const
-type FieldName = 'area' | 'minutes' | 'speed_kmh' | 'category' | 'mode' | 'distance_m' | 'categories' | 'cell_m' | 'min_park_ha' | 'point' | 'start' | 'end' | 'areas' | 'object_category'
+type FieldName = 'area' | 'minutes' | 'speed_kmh' | 'category' | 'mode' | 'distance_m' | 'categories' | 'cell_m' | 'min_park_ha' | 'point' | 'start' | 'end' | 'areas' | 'object_category' | 'measure' | 'missing'
 /** Which questions a calculation asks. Everything else keeps the default of the server. */
 const FORMS: Record<string, FieldName[]> = {
   district_overview: ['area', 'categories', 'minutes'], building_density: ['area', 'cell_m'], land_use: ['area'], spatial_distribution: ['area', 'object_category'], area_comparison: ['areas'], green_space: ['area', 'min_park_ha'],
+  district_profile: ['area', 'measure', 'categories', 'minutes'], underserved: ['area', 'categories', 'missing', 'minutes', 'speed_kmh'], detour: ['area', 'category', 'minutes', 'speed_kmh'],
   facility_coverage: ['area', 'category', 'mode', 'minutes', 'distance_m', 'speed_kmh'], accessibility: ['area', 'categories', 'minutes', 'speed_kmh'], catchment: ['point', 'speed_kmh'], route: ['start', 'end', 'speed_kmh'], network_check: ['area'],
 }
 
@@ -52,7 +53,7 @@ export function Facilities({ value, onChange }: { value: string[]; onChange: (v:
 }
 
 type Values = Record<string, unknown> & { area: AreaSpec }
-const START: Values = { area: { type: 'workspace' }, minutes: 10, speed_kmh: 4.8, category: 'park', mode: 'network', distance_m: 800, categories: ['school', 'healthcare', 'park', 'transit_stop'], cell_m: 250, min_park_ha: 0, areas: [], object_category: 'healthcare' }
+const START: Values = { area: { type: 'workspace' }, minutes: 10, speed_kmh: 4.8, category: 'park', mode: 'network', distance_m: 800, categories: ['school', 'healthcare', 'park', 'transit_stop'], cell_m: 250, min_park_ha: 0, areas: [], object_category: 'healthcare', measure: 'building_coverage', missing: 2 }
 
 function RunForm({ kind, onStarted }: { kind: string; onStarted: (r: Run) => void }) {
   const t = useTranslations()
@@ -64,13 +65,13 @@ function RunForm({ kind, onStarted }: { kind: string; onStarted: (r: Run) => voi
   const has = (x: FieldName) => fields.includes(x)
   const start = useWrite<Record<string, unknown>, Run>((params, base) => api(`${base}/analyses`, { body: { kind, params } }), ['analyses', 'jobs'], onStarted)
   const chosen = v.areas as string[]
-  const ready = (!has('areas') || chosen.length >= 2) && (['point', 'start', 'end'] as const).every((p) => !has(p) || v[p]) && (!has('categories') || (v.categories as string[]).length > 0)
+  const ready = (!has('areas') || chosen.length >= 2) && (['point', 'start', 'end'] as const).every((p) => !has(p) || v[p]) && (!has('categories') || (v.categories as string[]).length > 0) && (!has('missing') || Number(v.missing) <= (v.categories as string[]).length)
   const submit = () => {
     const p: Record<string, unknown> = {}
     for (const k of fields) {
       if (k === 'areas') p.areas = chosen.map((id) => ({ type: 'feature', id }))
       else if (k === 'object_category') p.category = v.object_category
-      else if (k === 'distance_m') { if (v.mode === 'straight') p.distance_m = Number(v.distance_m) } else p[k] = ['minutes', 'speed_kmh', 'cell_m', 'min_park_ha'].includes(k) ? Number(v[k]) : v[k]
+      else if (k === 'distance_m') { if (v.mode === 'straight') p.distance_m = Number(v.distance_m) } else p[k] = ['minutes', 'speed_kmh', 'cell_m', 'min_park_ha', 'missing'].includes(k) ? Number(v[k]) : v[k]
     }
     start.mutate(p)
   }
@@ -90,6 +91,8 @@ function RunForm({ kind, onStarted }: { kind: string; onStarted: (r: Run) => voi
       {has('category') && <Select label={t('form.service')} options={FACILITIES.map((c) => [c, t(`category.${c}`)])} value={String(v.category)} onChange={(e) => set('category', e.target.value)} />}
       {has('object_category') && <Select label={t('form.objects')} options={['school', 'healthcare', 'public_facility', 'transit_stop', 'building', 'park', 'public_space'].map((c) => [c, t(`category.${c}`)])} value={String(v.object_category)} onChange={(e) => set('object_category', e.target.value)} />}
       {has('categories') && <Facilities value={v.categories as string[]} onChange={(x) => set('categories', x)} />}
+      {has('measure') && <Select label={t('form.measure')} options={(['building_coverage', 'green_share', 'access_all_share'] as const).map((k) => [k, t(`measure.${k}`)])} value={String(v.measure)} onChange={(e) => set('measure', e.target.value)} />}
+      {has('missing') && <Input label={t('form.missing')} hint={t('form.missingHint')} type="number" min={1} max={Math.max(1, (v.categories as string[]).length)} required value={String(v.missing)} onChange={(e) => set('missing', e.target.value)} />}
       {has('mode') && <Select label={t('form.mode')} options={[['network', t('form.network')], ['straight', t('form.straight')]]} value={String(v.mode)} onChange={(e) => set('mode', e.target.value)} />}
       {has('minutes') && v.mode === 'network' && <Input label={t('form.minutes')} type="number" min={3} max={45} required value={String(v.minutes)} onChange={(e) => set('minutes', e.target.value)} />}
       {has('distance_m') && v.mode === 'straight' && <Input label={t('form.distance')} type="number" min={50} max={5000} required value={String(v.distance_m)} onChange={(e) => set('distance_m', e.target.value)} />}

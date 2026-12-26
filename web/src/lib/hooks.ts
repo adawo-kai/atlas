@@ -39,11 +39,14 @@ export const useRuns = (params: string) => useWs<List<Run>>(`/analyses?${params}
 export function useWrite<B = void, R = unknown>(call: (body: B, base: string) => Promise<R>, refresh: string[] = [], done?: (result: R, body: B) => void) {
   const client = useQueryClient()
   const id = useWsId()
+  const again = () => Promise.all(refresh.map((key) => client.invalidateQueries({ queryKey: ['ws', id, ...key.split('/').filter(Boolean)] as QueryKey })))
   return useMutation({
     mutationFn: (body: B) => call(body, `/workspaces/${id}`),
+    // A conflict means that the page is behind the server, so it is read again.
+    onError: (error) => { if (error instanceof ApiError && error.status === 409) void again() },
     onSuccess: async (result, body) => {
       done?.(result, body)
-      await Promise.all(refresh.map((key) => client.invalidateQueries({ queryKey: ['ws', id, ...key.split('/').filter(Boolean)] as QueryKey })))
+      await again()
     },
   })
 }
@@ -68,7 +71,10 @@ export function useErrorText() {
       if (!(error instanceof ApiError)) return t('errors.unknown')
       const fields = (error.details.fields as { field: string; message: string }[] | undefined)?.map((f) => `${f.field}: ${f.message}`).join('; ')
       if (error.code === 'validation_error' && fields) return `${t('errors.validation_error')} ${fields}`
-      if (error.code === 'changed_elsewhere') return t('errors.changed_elsewhere', { now: Object.values((error.details.now ?? {}) as Values).map((v) => (v === null || v === '' ? t('common.empty') : `«${String(v).slice(0, 120)}»`)).join(', ') })
+      const now = Object.values((error.details.now ?? {}) as Values)
+      // An outline or a style has no short text to show.
+      if (error.code === 'changed_elsewhere' && (!now.length || 'shape' in (error.details.now as Values) || now.some((v) => typeof v === 'object' && v !== null))) return t('errors.changed_meanwhile')
+      if (error.code === 'changed_elsewhere') return t('errors.changed_elsewhere', { now: now.map((v) => (v === null || v === '' ? t('common.empty') : `«${String(v).slice(0, 120)}»`)).join(', ') })
       return t.has(`errors.${error.code}`) ? t(`errors.${error.code}`) : error.message
     },
     [t],

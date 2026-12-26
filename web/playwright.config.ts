@@ -10,7 +10,8 @@ export default defineConfig({
   fullyParallel: true,
   projects: [
     { name: 'start', testMatch: /start\.setup\.ts/, teardown: 'finish' },
-    { name: 'steps', testMatch: /\.spec\.ts/, dependencies: ['start'] },
+    { name: 'steps', testMatch: /\.spec\.ts/, testIgnore: /layers\.spec/, dependencies: ['start'] },
+    { name: 'layers', testMatch: /layers\.spec\.ts/, dependencies: ['steps'] },
     { name: 'finish', testMatch: /finish\.teardown\.ts/ },
   ],
   reporter: 'list',

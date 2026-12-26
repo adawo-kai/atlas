@@ -112,6 +112,8 @@ def claims(run: AnalysisRun, lang: str, place: str | None = None) -> list[dict]:
             unit = r[0]["unit"]
             name = metric(r[0]["key"], lang, r[0].get("params"))
             diff = quantity(r[3], "pp" if unit == "pct" else unit, lang, True)
+            if not any(d in diff for d in "123456789"):
+                continue  # a change too small to be read in the units of the text; the table still has it
             out.append({"text": f"{name}: {quantity(r[1], unit, lang)} → {quantity(r[2], unit, lang)} ({diff}).", "kind": "hypothetical", "metrics": [r[0]["key"]], "run_id": str(run.id)})
         add(f"{q('metrics_unchanged')} indicators stay the same.", f"Без изменений остались показатели: {q('metrics_unchanged')}.", "metrics_unchanged", kind="hypothetical")
         if not rows:

@@ -2,20 +2,24 @@
 import type { Geometry } from 'geojson'
 import { useTranslations } from 'next-intl'
 import { useParams, useRouter } from 'next/navigation'
-import { useMemo, useRef, useState, type FormEvent } from 'react'
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { api } from '@/lib/api'
 import { useFormat } from '@/lib/format'
 import { bboxOf, unite } from '@/lib/geo'
 import { useCan, useErrorText, useLayers, useRuns, useSeen, useWorkspace, useWrite, useWs } from '@/lib/hooks'
-import type { Change, MapObject, Run, Scenario, ScenarioDetail, VersionDetail } from '@/lib/types'
+import type { Change, MapObject, PlanStatus, Run, Scenario, ScenarioDetail, VersionDetail } from '@/lib/types'
 import { Comments } from '../comments'
 import { CityMap, type DrawMode, type MapHandle } from '../map'
 import { RunView } from '../result'
+import { ChangeFacts, PlanHistory, STATUSES, StatusPill } from './scenario-parts'
 import { Facilities } from '../workbench'
 import { Button, Confirm, Dialog, Empty, ErrorNote, Input, Load, Menu, Pill, Select, Tabs, useToast } from '../ui'
 
 const SHAPE: Record<string, DrawMode> = { building: 'polygon', park: 'polygon', green: 'polygon', water: 'polygon', landuse: 'polygon', public_space: 'polygon', road: 'line', path: 'line', transit_stop: 'point', tree: 'point', school: 'point', healthcare: 'point', public_facility: 'point' }
 const TONE = { add: 'positive', modify: 'warning', remove: 'negative' } as const
+/** An object of one's own kind may have any shape, so the shape is chosen together with it. */
+const FREE: DrawMode[] = ['polygon', 'line', 'point']
+const drawnAs = (g: Geometry | null | undefined): DrawMode => (g?.type.includes('Polygon') ? 'polygon' : g?.type.includes('Line') ? 'line' : 'point')
 interface Draft { op: 'add' | 'modify'; category: string; geometry: Geometry | null; target?: MapObject; change?: Change }
 
 function ChangeForm({ draft, onClose, onSaved, onRedraw }: { draft: Draft; onClose: () => void; onSaved: (c: Change) => void; onRedraw: () => void }) {
@@ -26,13 +30,13 @@ function ChangeForm({ draft, onClose, onSaved, onRedraw }: { draft: Draft; onClo
     (body, b) => old ? api(`${b}/scenarios/${id}/changes/${old.id}`, { method: 'PATCH', body }) : api(`${b}/scenarios/${id}/changes`, { body: { op: draft.op, category: draft.category, target_id: draft.target?.id ?? null, ...body } }),
     ['scenarios'], (r) => onSaved(r.change),
   )
-  const seen = useSeen(old ? { name: old.name, kind: old.kind, levels: old.props.levels, note: old.props.note } : {})
+  const seen = useSeen(old ? { name: old.name, kind: old.kind, levels: old.props.levels, note: old.props.note, shape: old.shape } : {})
   const submit = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault()
     const form = new FormData(e.currentTarget)
     const text = (k: string) => String(form.get(k) ?? '').trim() || null
     const body = { name: text('name'), kind: text('kind') ?? old?.kind ?? draft.target?.kind ?? null, props: { levels: text('levels') ? Number(text('levels')) : null, note: text('note') }, ...(draft.geometry ? { geometry: draft.geometry } : {}) }
-    save.mutate(old ? seen.edit(body, ['name', 'kind', 'levels', 'note']) : body, { onError: seen.failed })
+    save.mutate(old ? seen.edit(body, ['name', 'kind', 'levels', 'note', ...(draft.geometry ? ['shape'] : [])]) : body, { onError: seen.failed })
   }
   const levels = old?.props.levels ?? (draft.target?.props['building:levels'] as string | undefined) ?? ''
   return (
@@ -41,7 +45,8 @@ function ChangeForm({ draft, onClose, onSaved, onRedraw }: { draft: Draft; onClo
         <Input label={t('common.name')} name="name" maxLength={300} defaultValue={old?.name ?? draft.target?.name ?? ''} />
         {draft.category === 'building' && <Input label={t('scenario.levels')} name="levels" type="number" min={1} max={200} step={1} defaultValue={levels} />}
         {draft.category === 'landuse' && <Select label={t('scenario.use')} name="kind" defaultValue={old?.kind ?? draft.target?.kind ?? 'residential'} options={['residential', 'commercial', 'retail', 'industrial', 'construction'].map((k) => [k, t(`kinds.${k}`)])} />}
-        <Input label={t('common.note')} name="note" maxLength={1000} defaultValue={old?.props.note ?? ''} />
+        {draft.category === 'custom' && <Input label={t('scenario.kind')} hint={t('scenario.kindHint')} name="kind" maxLength={80} defaultValue={old?.kind ?? draft.target?.kind ?? ''} />}
+        <Input label={t('scenario.reason')} hint={t('scenario.reasonHint')} name="note" maxLength={1000} defaultValue={old?.props.note ?? ''} />
         {(old || draft.op === 'modify') && <div><Button icon="pen" onClick={onRedraw}>{t(draft.geometry && !old ? 'scenario.redrawn' : 'scenario.redraw')}</Button></div>}
         <ErrorNote error={save.error} />
         <div className="foot"><Button onClick={onClose}>{t('common.cancel')}</Button><Button type="submit" tone="primary" disabled={save.isPending}>{t('common.save')}</Button></div>
@@ -52,7 +57,7 @@ function ChangeForm({ draft, onClose, onSaved, onRedraw }: { draft: Draft; onClo
 
 function Rename({ s, onClose }: { s: Scenario; onClose: () => void }) {
   const t = useTranslations()
-  const seen = useSeen(s)
+  const seen = useSeen({ name: s.name, description: s.description })
   const rename = useWrite<Record<string, unknown>>((body, b) => api(`${b}/scenarios/${s.id}`, { method: 'PATCH', body }), ['scenarios', 'activity'], onClose)
   return (
     <Dialog title={t('scenario.rename')} onClose={onClose}>
@@ -76,9 +81,11 @@ function ChangeRow({ c, editable, onEdit, onShow, onRemove }: { c: Change; edita
         <button className="link" onClick={onShow}>{c.name ?? t(`category.${c.category}`)}</button>
         {editable && <Menu label={t('scenario.changeActions')} icon="more" align="right">{(close) => <>{c.op !== 'remove' && <button className="item" onClick={() => { close(); onEdit() }}>{t('common.edit')}</button>}<button className="item down" onClick={() => { close(); onRemove() }}>{t('scenario.undoChange')}</button></>}</Menu>}
       </div>
-      <div className="row wrap small muted"><Pill tone={TONE[c.op]}>{t(`scenario.op_${c.op}`)}</Pill>{t(`category.${c.category}`)}{size && ` · ${size}`}{c.props.levels && ` · ${t('scenario.levelsN', { n: c.props.levels })}`}</div>
+      <div className="row wrap small muted"><Pill tone={TONE[c.op]}>{t(`scenario.op_${c.op}`)}</Pill>{t(`category.${c.category}`)}{size && ` · ${size}`}{c.op !== 'modify' && c.props.levels && ` · ${t('scenario.levelsN', { n: c.props.levels })}`}</div>
+      <ChangeFacts c={c} />
       {c.props.note && <p className="small muted">{c.props.note}</p>}
       {c.warnings.map((w) => <p key={w.code} className="note warning small">{t.has(`warning.${w.code}`) ? t(`warning.${w.code}`, { n: w.count ?? 0 }) : w.code}</p>)}
+      {c.created_by && <p className="small muted">{c.updated_by && c.updated_at ? `${c.updated_by}, ${f.time(c.updated_at)}` : `${c.created_by}, ${f.time(c.created_at)}`}</p>}
     </li>
   )
 }
@@ -130,8 +137,8 @@ export function ScenarioEditor() {
   const layers = useLayers()
   const [versionId, setVersionId] = useState<string | null>(null)
   const older = useWs<VersionDetail>(versionId && versionId !== scenario.data?.current.id ? `/scenarios/${id}/versions/${versionId}` : null)
-  const [tab, setTab] = useState<'map' | 'compare' | 'talk'>('map')
-  const [tool, setTool] = useState<{ op: 'add'; category: string } | { op: 'modify' | 'remove' } | { op: 'redraw'; draft: Draft } | null>(null)
+  const [tab, setTab] = useState<'map' | 'compare' | 'history' | 'talk'>('map')
+  const [tool, setTool] = useState<{ op: 'add'; category: string; shape: DrawMode } | { op: 'modify' | 'remove' } | { op: 'redraw'; draft: Draft } | null>(null)
   const [draft, setDraft] = useState<Draft | null>(null)
   const [dialog, setDialog] = useState<'save' | 'copy' | 'delete' | 'rename' | null>(null)
   const [note, setNote] = useState('')
@@ -141,45 +148,66 @@ export function ScenarioEditor() {
   const fail = (e: unknown) => say(text(e), true)
   const refresh = ['scenarios', 'activity']
   const remove = useWrite<string>((target_id, b) => api(`${b}/scenarios/${id}/changes`, { body: { op: 'remove', target_id } }), refresh)
-  const undo = useWrite<string>((c, b) => api(`${b}/scenarios/${id}/changes/${c}`, { method: 'DELETE' }), refresh)
-  const save = useWrite<void>((_, b) => api(`${b}/scenarios/${id}/save`, { body: { note: note.trim() || null } }), refresh, () => { setDialog(null); setNote(''); setVersionId(null); say(t('scenario.savedToast')) })
-  const restore = useWrite<string>((v, b) => api(`${b}/scenarios/${id}/restore/${v}`, { method: 'POST' }), refresh, () => { setVersionId(null); say(t('scenario.restored')) })
-  const copy = useWrite<string, Scenario>((name, b) => api(`${b}/scenarios/${id}/duplicate`, { body: { name } }), refresh, (s) => { setDialog(null); router.push(`/w/${ws.id}/scenarios/${s.id}`) })
-  const erase = useWrite<void>((_, b) => api(`${b}/scenarios/${id}`, { method: 'DELETE' }), refresh, () => router.replace(`/w/${ws.id}/scenarios`))
+  const drop = useWrite<Change>((c, b) => api(`${b}/scenarios/${id}/changes/${c.id}?state=${c.state}`, { method: 'DELETE' }), refresh)
+  const step = useWrite<'undo' | 'redo'>((way, b) => api(`${b}/scenarios/${id}/${way}`, { body: { revision: scenario.data!.revision } }), refresh)
+  const status = useWrite<PlanStatus>((to, b) => api(`${b}/scenarios/${id}`, { method: 'PATCH', body: { status: to, was: { status: scenario.data!.status } } }), refresh)
+  const save = useWrite<void>((_, b) => api(`${b}/scenarios/${id}/save`, { body: { note: note.trim() || null, revision: scenario.data!.revision } }), refresh, () => { setDialog(null); setNote(''); setVersionId(null); say(t('scenario.savedToast')) })
+  const restore = useWrite<string>((v, b) => api(`${b}/scenarios/${id}/restore/${v}`, { body: { revision: scenario.data!.revision } }), refresh, () => { setVersionId(null); say(t('scenario.restored')) })
+  const copy = useWrite<string, Scenario>((name, b) => api(`${b}/scenarios/${id}/duplicate`, { body: { name, version_id: versionId } }), refresh, (s) => { setDialog(null); router.push(`/w/${ws.id}/scenarios/${s.id}`) })
+  const erase = useWrite<void>((_, b) => api(`${b}/scenarios/${id}?revision=${scenario.data!.revision}`, { method: 'DELETE' }), refresh, () => router.replace(`/w/${ws.id}/scenarios`))
   const load = useWrite<string, MapObject>((target, b) => api(`${b}/features/${target}`), [], (o) => { setDraft({ op: 'modify', category: o.category, geometry: null, target: o }); setTool(null) })
+
+  const live = scenario.data
+  const free = !!live && can('scenario.edit') && (!versionId || versionId === live.current.id) && !['approved', 'archived'].includes(live.status)
+  const back = free && live.undo ? () => step.mutate('undo', { onError: fail }) : null
+  const again = free && live.redo ? () => step.mutate('redo', { onError: fail }) : null
+  const keys = useRef<(e: KeyboardEvent) => void>(() => {})
+  useEffect(() => {
+    keys.current = (e) => {
+      if (tab !== 'map' || draft || dialog || tool || step.isPending || !(e.ctrlKey || e.metaKey) || e.altKey) return
+      if (e.target instanceof HTMLElement && e.target.closest('input, textarea, select, dialog')) return // there the browser has its own undo
+      const go = e.code === 'KeyY' || (e.code === 'KeyZ' && e.shiftKey) ? again : e.code === 'KeyZ' ? back : null
+      if (go) { e.preventDefault(); go() }
+    }
+  })
+  useEffect(() => { const on = (e: KeyboardEvent) => keys.current(e); window.addEventListener('keydown', on); return () => window.removeEventListener('keydown', on) }, [])
 
   if (!scenario.data) return <div className="page"><Load of={scenario} height={500}>{() => null}</Load></div>
   const s = scenario.data
   const version = versionId && versionId !== s.current.id ? older.data ?? s.current : s.current
   const newest = version.id === s.current.id
-  const editable = can('scenario.edit') && newest
-  const mode: DrawMode | null = tool?.op === 'add' ? SHAPE[tool.category] : tool?.op === 'redraw' ? SHAPE[tool.draft.category] : null
+  const locked = s.status === 'approved' || s.status === 'archived'
+  const editable = can('scenario.edit') && newest && !locked
+  const stepText = (way: 'undo' | 'redo') => { const x = s[way]; return x ? `${t(`scenario.${way}`)}: ${t.has(`planlog.${x.action}`) ? t(`planlog.${x.action}`) : x.action}${x.name ?? x.category ? ` (${x.name ?? t(`category.${x.category!}`)})` : ''}` : t(`scenario.${way}`) }
+  const mode: DrawMode | null = tool?.op === 'add' ? tool.shape : tool?.op === 'redraw' ? SHAPE[tool.draft.category] ?? drawnAs(tool.draft.change?.geometry ?? tool.draft.target?.geometry) : null
   const show = (c: Change) => { const target = c.geometry ?? version.before.features.find((x) => x.properties?.id === c.target_id)?.geometry; const b = bboxOf(target); if (b) handle.current?.fit(b) }
   const start = (op: 'modify' | 'remove') => setTool((x) => (x?.op === op ? null : { op }))
   return (
     <div style={{ display: 'grid', gridTemplate: 'auto minmax(0, 1fr) / minmax(0, 1fr)', height: '100%' }}>
       <header style={{ padding: '16px var(--pad) 0' }}>
         <div className="head">
-          <div style={{ minWidth: 0 }}><h1>{s.name}</h1>{s.description && <p className="clip" title={s.description} style={{ maxWidth: 720 }}>{s.description}</p>}</div>
+          <div style={{ minWidth: 0 }}><h1>{s.name} <StatusPill status={s.status} /></h1>{s.description && <p className="clip" title={s.description} style={{ maxWidth: 720 }}>{s.description}</p>}</div>
           <div className="row wrap">
             <Select label="" aria-label={t('scenario.version')} value={version.id} onChange={(e) => { setVersionId(e.target.value); setTool(null) }} options={s.versions.map((v) => [v.id, `${t('data.versionN', { n: v.number })}${v.draft ? `, ${t('scenario.draft')}` : v.note ? `, ${v.note}` : ''}`])} />
-            {!newest && can('scenario.edit') && <Button disabled={restore.isPending} onClick={() => restore.mutate(version.id, { onError: fail })}>{t('scenario.restore')}</Button>}
+            {!newest && can('scenario.edit') && !locked && <Button disabled={restore.isPending} onClick={() => restore.mutate(version.id, { onError: fail })}>{t('scenario.restore')}</Button>}
             {editable && version.draft && <Button tone="primary" icon="save" disabled={!version.changes.length} onClick={() => setDialog('save')}>{t('scenario.saveVersion')}</Button>}
-            {can('scenario.edit') && <Menu label={t('common.more')} icon="more" align="right">{(close) => (['rename', 'copy', 'delete'] as const).map((x) => <button key={x} className={`item ${x === 'delete' ? 'down' : ''}`} onClick={() => { close(); setDialog(x) }}>{t(`scenario.${x}`)}</button>)}</Menu>}
+            {can('scenario.edit') && <Menu label={t('common.more')} icon="more" align="right">{(close) => <>{(['rename', 'copy', 'delete'] as const).filter((x) => x !== 'rename' || !locked).map((x) => <button key={x} className={`item ${x === 'delete' ? 'down' : ''}`} onClick={() => { close(); setDialog(x) }}>{t(`scenario.${x}`)}</button>)}{STATUSES.filter((x) => x !== s.status && (can('scenario.approve') || (x !== 'approved' && s.status !== 'approved'))).map((x) => <button key={x} className="item" onClick={() => { close(); status.mutate(x, { onError: fail }) }}>{t(`planstatus.to_${x}`)}</button>)}</>}</Menu>}
           </div>
         </div>
-        <Tabs label={s.name} value={tab} onChange={setTab} items={[['map', t('scenario.editor')], ['compare', t('compare.tab')], ['talk', t('comments.title')]]} />
+        <Tabs label={s.name} value={tab} onChange={setTab} items={[['map', t('scenario.editor')], ['compare', t('compare.tab')], ['history', t('planlog.title')], ['talk', t('comments.title')]]} />
       </header>
-      {tab === 'compare' ? <div style={{ overflow: 'auto' }}><Comparison key={version.id} scenario={s} version={version} /></div> : tab === 'talk' ? <div style={{ overflow: 'auto' }}><div className="page"><Comments type="scenario" id={id} /></div></div> : (
+      {tab === 'compare' ? <div style={{ overflow: 'auto' }}><Comparison key={version.id} scenario={s} version={version} /></div> : tab === 'history' ? <div style={{ overflow: 'auto' }}><div className="page"><PlanHistory id={id} /></div></div> : tab === 'talk' ? <div style={{ overflow: 'auto' }}><div className="page"><Comments type="scenario" id={id} /></div></div> : (
         <div className="explorer">
           <aside className={panel ? 'open' : ''} aria-label={t('scenario.changes')}>
             <div className="stack">
               <div className="row between"><h2>{t('scenario.changesN', { n: version.changes.length })}</h2><span className="phone-only"><Button icon="close" tone="quiet" aria-label={t('common.close')} onClick={() => setPanel(false)} /></span></div>
               {version.draft && <p className="small muted">{t('scenario.draftText')}</p>}
+              {locked && <p className="note">{t('scenario.locked')}</p>}
               {version.missing_targets > 0 && <p className="note warning">{t('scenario.missing', { n: version.missing_targets })}</p>}
-              {version.changes.length ? <ul className="list">{version.changes.map((c) => <ChangeRow key={c.id} c={c} editable={editable} onShow={() => show(c)} onEdit={() => setDraft({ op: 'modify', category: c.category, geometry: null, change: c })} onRemove={() => undo.mutate(c.id, { onError: fail })} />)}</ul> : <p className="muted">{t('scenario.empty')}</p>}
+              {version.changes.length ? <ul className="list">{version.changes.map((c) => <ChangeRow key={c.id} c={c} editable={editable} onShow={() => show(c)} onEdit={() => setDraft({ op: 'modify', category: c.category, geometry: null, change: c })} onRemove={() => drop.mutate(c, { onError: fail })} />)}</ul> : <p className="muted">{t('scenario.empty')}</p>}
               {version.changes.length > 0 && <Button onClick={() => setTab('compare')}>{t('compare.go')}</Button>}
               {!version.draft && <p className="small muted">{t('scenario.savedBy', { name: s.versions.find((v) => v.id === version.id)?.saved_by ?? '–', date: f.time(version.saved_at) })}</p>}
+              {version.baseline.length > 0 && <details className="small"><summary>{t('scenario.baseline')}</summary><ul className="bullets muted">{version.baseline.map((x) => <li key={x.dataset}>{x.dataset}, {t('data.versionN', { n: x.version })}{x.observed_on && `, ${t('data.asOf', { date: f.day(x.observed_on) })}`}</li>)}</ul></details>}
             </div>
           </aside>
           <div className="mapcol">
@@ -187,13 +215,15 @@ export function ScenarioEditor() {
               <span className="phone-only"><Button icon="layers" aria-label={t('scenario.changes')} onClick={() => setPanel((x) => !x)} /></span>
               {editable ? (
                 <>
-                  <Menu label={t('scenario.add')} icon="plus" text={t('scenario.add')}>{(close) => Object.keys(SHAPE).map((c) => <button key={c} className="item" onClick={() => { close(); setTool({ op: 'add', category: c }) }}>{t(`category.${c}`)}</button>)}</Menu>
+                  <Menu label={t('scenario.add')} icon="plus" text={t('scenario.add')}>{(close) => Object.keys(SHAPE).map((c) => <button key={c} className="item" onClick={() => { close(); setTool({ op: 'add', category: c, shape: SHAPE[c] }) }}>{t(`category.${c}`)}</button>).concat(FREE.map((g) => <button key={g} className="item" onClick={() => { close(); setTool({ op: 'add', category: 'custom', shape: g }) }}>{t(`scenario.free_${g}`)}</button>))}</Menu>
                   <Button icon="pen" tone="quiet" aria-pressed={tool?.op === 'modify'} onClick={() => start('modify')}>{t('scenario.modify')}</Button>
                   <Button icon="trash" tone="quiet" aria-pressed={tool?.op === 'remove'} onClick={() => start('remove')}>{t('scenario.remove')}</Button>
+                  <Button icon="undo" tone="quiet" aria-label={t('scenario.undo')} title={stepText('undo')} disabled={!back || step.isPending} onClick={() => back?.()} />
+                  <Button icon="redo" tone="quiet" aria-label={t('scenario.redo')} title={stepText('redo')} disabled={!again || step.isPending} onClick={() => again?.()} />
                   {tool && <Button icon="close" tone="quiet" onClick={() => setTool(null)}>{t('common.cancel')}</Button>}
                   <span className="muted small" role="status">{tool?.op === 'modify' ? t('scenario.pickModify') : tool?.op === 'remove' ? t('scenario.pickRemove') : ''}</span>
                 </>
-              ) : <span className="muted small">{newest ? t('common.readOnly') : t('scenario.oldVersion')}</span>}
+              ) : <span className="muted small">{!newest ? t('scenario.oldVersion') : locked ? t('scenario.locked') : t('common.readOnly')}</span>}
               {version.changes.length > 0 && <Button icon="target" tone="quiet" onClick={() => { const b = unite([...version.changes.map((c) => bboxOf(c.geometry)), ...version.before.features.map((x) => bboxOf(x.geometry))]); if (b) handle.current?.fit(b, 16) }}>{t('scenario.showAll')}</Button>}
             </div>
             <CityMap workspace={ws.id} bbox={ws.bbox} layers={visible} label={t('map.of', { name: s.name })} handle={handle} changes={version.changes} before={version.before} draw={mode} coords

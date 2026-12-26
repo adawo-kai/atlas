@@ -32,7 +32,9 @@ function dataLayers(l: Layer): LayerSpecification[] {
   out.push({ ...base, id: id('point'), type: 'circle', filter: when('Point'), paint: { 'circle-color': color, 'circle-opacity': l.opacity, 'circle-stroke-color': '#ffffff', 'circle-stroke-width': at(12, 0.5, 17, 1.5), 'circle-stroke-opacity': l.opacity, 'circle-radius': l.style.radius ? l.style.radius : at(11, 1.6, 17, 6) } })
   if (l.style.extrude && cat === 'building') out.push({ ...base, id: id('3d'), type: 'fill-extrusion', minzoom: 13, filter: ['all', ['has', 'levels'], ...kinds] as FilterSpecification, paint: { 'fill-extrusion-color': color, 'fill-extrusion-height': ['*', ['get', 'levels'], 3.2], 'fill-extrusion-opacity': 0.9 } })
   if (l.style.label ?? ['park', 'boundary', 'road'].includes(cat)) out.push({ ...base, id: id('label'), type: 'symbol', minzoom: cat === 'boundary' ? 9 : cat === 'park' ? 13 : 15, filter: ['all', ['has', cat === 'park' || cat === 'boundary' ? 'label' : 'name'], ...kinds] as FilterSpecification, layout: { 'text-field': ['get', 'name'], 'text-font': FONT, 'text-size': cat === 'boundary' ? 13 : 11, 'symbol-placement': cat === 'road' ? 'line' : 'point', 'text-max-width': 8, 'text-padding': 6, ...(main === 'point' ? { 'text-offset': [0, 1], 'text-anchor': 'top' } : {}) }, paint: { 'text-color': cat === 'park' ? '#2c5a38' : '#3d4043', 'text-halo-color': '#ffffff', 'text-halo-width': 1.4 } })
-  return out
+  if (l.style.dash) for (const x of out) if (x.type === 'line') x.paint = { ...x.paint, 'line-dasharray': [3, 2] }
+  // The range of zoom levels of the layer narrows what each part already has.
+  return out.map((x) => ({ ...x, ...(l.min_zoom > 0 ? { minzoom: Math.max(l.min_zoom, x.minzoom ?? 0) } : {}), ...(l.max_zoom < 24 ? { maxzoom: l.max_zoom } : {}) }) as LayerSpecification)
 }
 
 const CHANGE = { add: '#1e7b4f', modify: '#a86f0c', remove: '#c4242a' }
