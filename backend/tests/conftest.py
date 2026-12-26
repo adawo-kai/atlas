@@ -75,9 +75,12 @@ def pytest_configure(config):
     cfg = Config(str(ROOT / "backend" / "alembic.ini"))
     cfg.set_main_option("script_location", str(ROOT / "backend" / "alembic"))
     command.upgrade(cfg, "head")
+    empty = text("truncate " + ", ".join(t.name for t in Base.metadata.sorted_tables) + " restart identity cascade")
+    with engine().begin() as c:
+        c.execute(empty)  # a test may have left secrets closed with a key that is gone
     _migration_round_trip(cfg, command)
     with engine().begin() as c:
-        c.execute(text("truncate " + ", ".join(t.name for t in Base.metadata.sorted_tables) + " restart identity cascade"))
+        c.execute(empty)
     engine().dispose()
 
 
@@ -196,6 +199,12 @@ class Team:
         email = f"{role}-{uuid.uuid4().hex[:10]}@example.test"
         inv = self.owner.post(f"/organizations/{self.org}/invitations", {"email": email, "role": role})
         return Person(role.title(), inv["token"], email)
+
+    def add_layers(self) -> list[dict]:
+        d = self.owner.get(f"{self.base}/datasets")["items"][0]
+        for c in ("boundary", "park", "road", "building"):
+            self.owner.post(f"{self.base}/layers", {"name": c.title(), "dataset_id": d["id"], "category": c})
+        return self.owner.get(f"{self.base}/layers")["items"]
 
     def analyse(self, kind, params=None, version=None, who=None):
         who = who or self.owner

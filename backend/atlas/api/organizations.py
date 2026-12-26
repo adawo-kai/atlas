@@ -6,11 +6,11 @@ from fastapi import APIRouter
 from pydantic import Field, StringConstraints
 from sqlalchemy import delete, func, select, text
 
-from .. import ratelimit, storage
+from .. import backup, ratelimit, storage
 from ..access import DB, ORG, Ctx, CurrentUser
 from ..config import settings
 from ..errors import AtlasError, forbidden, not_found
-from ..models import AIUsage, AuditLog, Dataset, DatasetVersion, Invitation, Job, Membership, Organization, User, Workspace, WorkspaceMember
+from ..models import AIUsage, AuditLog, Dataset, DatasetVersion, Invitation, Job, Membership, Organization, SystemEvent, User, Workspace, WorkspaceMember
 from ..security import new_token, token_hash
 from .common import Body, Email, Limit, Name, Offset, Patch, edits, iso, page
 
@@ -176,6 +176,21 @@ def audit(ctx: ORG("audit.view"), limit: Limit = 50, offset: Offset = 0):
         "subject_type": r[0].subject_type, "subject_id": r[0].subject_id, "data": r[0].data, "created_at": iso(r[0].created_at)})
 
 
+WORTH_A_LOOK = ("sign_in_failed", "sign_in_blocked", "code_failed", "password_changed", "password_reset", "two_step_off", "two_step_reset")
+
+
+def _safety(ctx: Ctx) -> dict:
+    """Backups, errors of the server, and trouble with signing in of the members of this organization only. Addresses are shown to nobody but the person."""
+    db, now = ctx.db, datetime.now(UTC)
+    b = backup.state(db)
+    keep = lambda r: r and {k: r[k] for k in ("at", "status", "size_bytes", "copied", "error", "checked_at", "check_ok")}  # noqa: E731
+    members = select(Membership.user_id).where(Membership.org_id == ctx.org.id)
+    rows = db.execute(select(SystemEvent, User.name).join(User, User.id == SystemEvent.user_id).where(SystemEvent.user_id.in_(members), SystemEvent.kind.in_(WORTH_A_LOOK)).order_by(SystemEvent.id.desc()).limit(20)).all()
+    count = lambda *kinds: db.scalar(select(func.count()).select_from(SystemEvent).where(SystemEvent.kind.in_(kinds), SystemEvent.created_at > now - timedelta(days=7)))  # noqa: E731
+    return {"backup": {**b, "last_good": keep(b["last_good"]), "last": keep(b["last"])}, "errors_7_days": count("server_error", "job_error"), "refused_7_days": count("refused_cross_site"),
+            "events": [{"id": e.id, "kind": e.kind, "user": n, "created_at": iso(e.created_at)} for e, n in rows]}
+
+
 @router.get("/organizations/{org_id}/administration")
 def administration(ctx: ORG("audit.view")):
     db, org = ctx.db, ctx.org.id
@@ -191,5 +206,6 @@ def administration(ctx: ORG("audit.view")):
         "failed_jobs": [{"id": str(j.id), "kind": j.kind, "workspace": w, "workspace_id": str(j.workspace_id), "error": j.error, "created_at": iso(j.created_at)} for j, w in failed],
         "ai": {"provider": settings().ai_provider, "model": settings().ai_model if settings().ai_provider != "local" else None,
                "usage_30_days": [{"provider": p, "model": m, "requests": n, "input_tokens": i, "output_tokens": o} for p, m, n, i, o in usage]},
+        "safety": _safety(ctx),
         "limits": {"max_upload_mb": settings().max_upload_mb, "max_features_per_import": settings().max_features_per_import, "retention_days": ctx.org.retention_days},
     }
