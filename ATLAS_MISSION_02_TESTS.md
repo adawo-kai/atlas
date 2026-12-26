@@ -1,0 +1,52 @@
+# Mission 02 and 03: tests and measurements
+
+26 December 2026, on the development computer (Windows 11, Chrome). Figures of the first version are in [ATLAS_TEST_STATUS.md](ATLAS_TEST_STATUS.md).
+
+## Results
+
+| Check | Before | Now |
+| --- | --- | --- |
+| Backend (`pytest`, real PostGIS) | 169 passed | 266 passed |
+| Web unit tests (`vitest`) | 18 passed | 18 passed |
+| Browser (`playwright`, on a separate copy of the program) | 16 passed | 24 passed, 2.6 min |
+| `ruff`, `eslint`, `tsc`, production build | clean | clean |
+
+No existing test was removed.
+
+## The mission in one sitting
+
+`web/e2e/mission.spec.ts` goes through the fourteen steps of the task as one person: sign in, open the workspace, open the studio, make a scenario, add an object, change it, save a version, make a second scenario, compare both, order the layers, change a layer, run an analysis, open the data quality centre, make a report.
+
+## What new tests cover
+
+- Two people in one scenario; a refused write leaves everything as it was.
+- Every address of the API against a stranger and against every role.
+- Archives: made, opened, restored, compared; damaged, foreign and missing ones; a second place that is gone; failure reaches the owners.
+- 22 rules of data quality on data that was spoiled on purpose, with counts worked out by hand; corrections and the way back.
+- District profile, underserved places, straight line against real walk and two scenarios on a city whose figures are known.
+- Reports in both languages: every word is translated, wide tables fit the page, charts are drawn from the tables.
+- The quick comparison of scenarios gives exactly the result of the full one, for 12 categories of objects.
+- Every question that the assistant offers is understood.
+
+## Speed, invented city of 25 by 25 km, 200,000 buildings
+
+`scripts/big_city.py`, one person, regular blocks, so a real city can be slower.
+
+| Action | Before the mission | Now |
+| --- | --- | --- |
+| Building density, whole city | 9.8 s | 9.8 s |
+| Walking access, whole city | 20.1 s | 19.9 s |
+| A park is added and compared with the present state | 60.2 s | 35.6 s |
+| District profile (25 districts) | new | 13.4 s |
+| Underserved places | new | 4.3 s |
+| Straight line against real walk | new | 4.0 s |
+| Check of data quality (287,325 objects) | new | 13.6 s |
+| Building tile, zoom 12, first time and again | 0.4 s, 11 ms | 0.4 s, 10 ms |
+
+The 60.2 s were measured with the code of this mission before the last change. "New" calculations use a street network that was already built.
+
+Forty requests at once of one person: 20.4 s with 78 refusals before, 0.74 s without refusals now.
+
+## Not checked
+
+Containers and CI were never run. No request was made to a real AI model. Only Chrome. No outside penetration test. No real large city. Many people at once for a long time.

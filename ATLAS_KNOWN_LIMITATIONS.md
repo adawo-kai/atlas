@@ -30,9 +30,9 @@ Read this before relying on a result or opening ATLAS to other people.
 ## Product
 
 - No email: invitations are links, a forgotten password is replaced on the server.
-- Two-step sign-in is a choice of each person, an organization cannot require it. The secret of the authenticator app is stored in the database as it is: who can read the database can make codes (the password is still needed). No passkeys, no single sign-on.
+- Two-step sign-in is a choice of each person, an organization cannot require it. The secret of the authenticator app is encrypted with a key from `.env`: who has both the database and the key can make codes (the password is still needed). No passkeys, no single sign-on.
 - Every object drawn by hand makes a new version of its dataset. Hundreds of such edits will take space.
-- Two people do not see each other's edits live. Names, descriptions and settings are protected: the second person is told what the first one wrote before it can be replaced. The shape of an object in a scenario, the order and colours of layers and saved views are not: there the later save wins.
+- Two people do not see each other's edits live. Scenarios, layers, names, descriptions and settings are protected: the second person is told what the first one wrote before it can be replaced. Saved views are not: there the later save wins.
 - Without a connected model the assistant understands a limited set of questions and says so when it does not.
 - No raster layers, no satellite images, no public transport timetables.
 - Interface languages: English and Russian.
@@ -40,8 +40,8 @@ Read this before relying on a result or opening ATLAS to other people.
 
 ## Operation
 
-- `scripts/dev.py start` makes a backup when the last one is older than a day and keeps seven automatic ones. A computer that runs for weeks without a start gets no new ones, and a server needs its own schedule, see `docs/deployment.md`. The archives lie on the same disk and hold everything in the database, secrets of two-step sign-in included. Uploaded files are not in them.
-- `scripts/dev.py check-backup` compares numbers of rows, not every value.
+- The worker makes an encrypted archive of the database and the files once a day while the program runs, restores it into a separate database and compares it. Archives lie on the same disk as the data until `ATLAS_BACKUP_COPY_DIR` names another one. Without the key from `.env` they cannot be opened.
+- The check of an archive compares the number of rows of every table and the checksum of every file, not every value in the tables.
 - One worker takes jobs in turn: a large import delays the jobs behind it. Start more workers to change that.
 - An upload stays in `storage/` until it is processed, a failed one for some days. ATLAS does not encrypt files or the database: use disk encryption.
 - A GeoPackage with curved geometry or with layers made as SQL views is not read; views are refused on purpose, for security.

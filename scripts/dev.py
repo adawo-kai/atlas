@@ -71,6 +71,11 @@ def listening(port):
 
 
 def run(*cmd, check=True, **kw):
+    if not kw.get("capture_output"):
+        # A program without a window of its own prints nowhere on Windows unless it is given our output.
+        for name, stream in (("stdout", sys.stdout), ("stderr", sys.stderr)):
+            kw.setdefault(name, stream)
+        sys.stdout.flush()
     return subprocess.run([str(c) for c in cmd], check=check, **{**QUIET, **kw})
 
 

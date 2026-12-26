@@ -11,11 +11,12 @@ Urban Intelligence & Digital Twin Platform. ATLAS brings the map, the data, the 
 | Part | What it does |
 | --- | --- |
 | City Explorer | Vector map with layers, order, opacity, filters, 3D, search, object details with their source, measuring, drawing, saved views |
+| Data quality | 22 checks of every dataset, history, objects on the map, export, corrections as new versions that can be taken back |
 | Data Center | Import of GeoJSON, CSV, KML, zipped Shapefile and GeoPackage; every rejected or repaired record is listed; versions, source, licence, date |
-| Analytics | 13 calculations: area overview, building density, land use, distribution, area comparison, green space, service coverage, walking access, catchment, route, network check, scenario comparison, change over time |
-| Scenario Lab | Add, change and remove objects on a copy of the city, save versions, compare with the present state by the same code |
+| Analytics | 17 calculations: area overview, building density, land use, distribution, area comparison, green space, service coverage, walking access, catchment, route, network check, scenario comparison, two scenarios, district profile, underserved places, straight line against real walk, change over time |
+| Scenario Lab | Add, change and remove objects on a copy of the city, undo and redo, history, status, save versions, compare with the present state or with another scenario by the same code |
 | AI Copilot | Answers only from calculations, with links to them. Works without any AI service; Claude can be connected. Ten narrow agents compose a checked report |
-| Reports | Nine kinds, in PDF, HTML, CSV and GeoJSON, English and Russian |
+| Reports | Twelve kinds with charts, in PDF, HTML, CSV and GeoJSON, English and Russian |
 | Teams | Organizations, six roles, invitations, restricted cities, comments, activity, audit log |
 
 The demonstration city is the centre of Bishkek: real OpenStreetMap data for December 2026 and December 2020.
@@ -79,7 +80,7 @@ python scripts/dev.py reset-demo --ru  # deletes and makes again only the demons
 
 ## Documents
 
-[Architecture](ATLAS_ARCHITECTURE.md) · [Decisions](ATLAS_DECISIONS.md) · [Data sources](ATLAS_DATA_SOURCES.md) · [Test status](ATLAS_TEST_STATUS.md) · [Known limitations](ATLAS_KNOWN_LIMITATIONS.md) · [Progress](ATLAS_PROGRESS.md) · [Roadmap](ATLAS_ROADMAP.md) · [Repository audit](ATLAS_REPOSITORY_AUDIT.md) · [Next session](ATLAS_NEXT_SESSION.md) · [Deployment](docs/deployment.md)
+[Architecture](ATLAS_ARCHITECTURE.md) · [Decisions](ATLAS_DECISIONS.md) · [Data sources](ATLAS_DATA_SOURCES.md) · [Test status](ATLAS_TEST_STATUS.md) · [Known limitations](ATLAS_KNOWN_LIMITATIONS.md) · [Progress](ATLAS_PROGRESS.md) · [Mission 02 and 03](ATLAS_MISSION_02_PROGRESS.md) · [Roadmap](ATLAS_ROADMAP.md) · [Repository audit](ATLAS_REPOSITORY_AUDIT.md) · [Next session](ATLAS_NEXT_SESSION.md) · [Deployment](docs/deployment.md)
 
 API description on a development server: http://127.0.0.1:8010/api/docs
 
