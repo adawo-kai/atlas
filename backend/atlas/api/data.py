@@ -57,7 +57,7 @@ def _options(**values) -> ImportOptions:
 def _version(v: DatasetVersion, active: uuid.UUID | None) -> dict:
     return {"id": str(v.id), "number": v.number, "observed_on": v.observed_on.isoformat() if v.observed_on else None, "file_name": v.file_name, "file_sha256": v.file_sha256, "source_srid": v.source_srid,
             "feature_count": v.feature_count, "rejected_count": v.rejected_count, "repaired_count": v.repaired_count, "geometry_types": v.geometry_types, "bbox": v.bbox,
-            "created_at": iso(v.created_at), "active": v.id == active}
+            "created_at": iso(v.created_at), "active": v.id == active, "made_from": str(v.made_from) if v.made_from else None, "corrections": v.corrections}
 
 
 def _show(d: Dataset, versions: list[DatasetVersion], job: Job | None = None) -> dict:
@@ -218,7 +218,7 @@ def export(dataset_id: uuid.UUID, ctx: WS(), version_id: uuid.UUID | None = None
 
 # ——— processing
 @router.get("/jobs")
-def job_list(ctx: WS(), limit: Limit = 50, offset: Offset = 0, kind: Literal["import", "demo", "analysis", "report", "mission"] | None = None, status: Literal["queued", "running", "succeeded", "failed"] | None = None):
+def job_list(ctx: WS(), limit: Limit = 50, offset: Offset = 0, kind: Literal["import", "demo", "analysis", "report", "mission", "quality", "correction"] | None = None, status: Literal["queued", "running", "succeeded", "failed"] | None = None):
     q = select(Job, User.name).outerjoin(User, User.id == Job.created_by).where(Job.workspace_id == ctx.workspace.id).order_by(Job.created_at.desc())
     if kind:
         q = q.where(Job.kind == kind)

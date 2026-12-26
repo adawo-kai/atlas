@@ -16,7 +16,7 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from . import events, texts
 from .access import COOKIE, DB, PERMISSIONS, client_ip
-from .api import analysis, assistant, auth, collaboration, data, maps, organizations, scenarios, workspaces
+from .api import analysis, assistant, auth, collaboration, data, maps, organizations, quality, scenarios, workspaces
 from .config import settings
 from .errors import install
 from .geo.importer import FORMATS
@@ -144,7 +144,7 @@ def create_app() -> FastAPI:
                   openapi_url="/api/openapi.json" if docs else None, docs_url="/api/docs" if docs else None, redoc_url=None)
     install(app)
     v1 = APIRouter(prefix="/api/v1")
-    for module in (auth, organizations, workspaces, data, maps, analysis, scenarios, assistant, collaboration):
+    for module in (auth, organizations, workspaces, data, quality, maps, analysis, scenarios, assistant, collaboration):
         v1.include_router(module.router)
 
     @v1.get("/meta", tags=["system"])

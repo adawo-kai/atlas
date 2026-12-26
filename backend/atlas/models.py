@@ -174,8 +174,42 @@ class DatasetVersion(Base):
     geometry_types: Mapped[list] = mapped_column(default=list)
     attributes: Mapped[list] = mapped_column(default=list)  # [{name, type, filled}]
     bbox: Mapped[list | None]
+    made_from: Mapped[uuid.UUID | None] = fk("dataset_versions.id", "SET NULL")  # a corrected copy of this version, see quality.py
+    corrections: Mapped[dict | None]
     created_at: Mapped[datetime] = mapped_column(server_default=func.now())
     created_by: Mapped[uuid.UUID | None] = fk("users.id", "SET NULL")
+
+
+class QualityReport(Base):
+    """One check of one version of a dataset. Reports are kept, so that versions can be compared."""
+    __tablename__ = "quality_reports"
+    __table_args__ = (Index("ix_quality_dataset", "dataset_id", "created_at"),)
+    id: Mapped[uuid.UUID] = pk()
+    workspace_id: Mapped[uuid.UUID] = fk("workspaces.id")
+    dataset_id: Mapped[uuid.UUID] = fk("datasets.id", index=False)
+    version_id: Mapped[uuid.UUID] = fk("dataset_versions.id")
+    job_id: Mapped[uuid.UUID | None] = fk("jobs.id", "SET NULL")
+    status: Mapped[str] = mapped_column(String(12), default="queued")
+    rules: Mapped[str | None] = mapped_column(String(12))
+    objects: Mapped[int | None] = mapped_column(Integer)
+    clean: Mapped[int | None] = mapped_column(Integer)  # objects without errors and warnings
+    errors: Mapped[int | None] = mapped_column(Integer)
+    warnings: Mapped[int | None] = mapped_column(Integer)
+    summary: Mapped[dict | None]
+    error: Mapped[str | None] = mapped_column(Text)
+    created_by: Mapped[uuid.UUID | None] = fk("users.id", "SET NULL")
+    created_at: Mapped[datetime] = mapped_column(server_default=func.now())
+    finished_at: Mapped[datetime | None]
+
+
+class QualityIssue(Base):
+    __tablename__ = "quality_issues"
+    __table_args__ = (Index("ix_quality_issues_report", "report_id", "code", "id"),)
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    report_id: Mapped[uuid.UUID] = fk("quality_reports.id", index=False)
+    code: Mapped[str] = mapped_column(String(40))
+    feature_id: Mapped[uuid.UUID | None] = fk("features.id")
+    detail: Mapped[str | None] = mapped_column(String(300))
 
 
 class Feature(Base):
@@ -280,7 +314,7 @@ class Job(Base):
     id: Mapped[uuid.UUID] = pk()
     org_id: Mapped[uuid.UUID] = fk("organizations.id")
     workspace_id: Mapped[uuid.UUID] = fk("workspaces.id")
-    kind: Mapped[str] = mapped_column(String(20))  # import | analysis | report | mission
+    kind: Mapped[str] = mapped_column(String(20))  # import | demo | analysis | report | mission | quality | correction
     status: Mapped[str] = mapped_column(String(12), default="queued")  # queued | running | succeeded | failed
     progress: Mapped[int] = mapped_column(Integer, default=0)
     step: Mapped[str | None] = mapped_column(String(40))

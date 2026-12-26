@@ -88,7 +88,7 @@ def to_pdf(v: dict) -> bytes:
                          sys_inputs={"data": json.dumps(data, ensure_ascii=False), "maps": json.dumps(images, ensure_ascii=False)})
 
 
-def _safe_cell(x):
+def cell(x):
     """Spreadsheets run cells that start with these characters as formulas."""
     return "'" + x if isinstance(x, str) and x[:1] in ("=", "+", "-", "@", "\t", "\r") else x
 
@@ -101,13 +101,13 @@ def to_csv(runs: list[AnalysisRun], lang: str) -> str:
         shown = texts.localize(run.result, lang)
         title = texts.analysis(run.kind, lang)["title"]
         for m in shown["metrics"]:
-            w.writerow([_safe_cell(x) for x in (title, "", m["label"], "", m["value"], m["unit"])])
+            w.writerow([cell(x) for x in (title, "", m["label"], "", m["value"], m["unit"])])
         for t in shown["tables"]:
             for i, r in enumerate(t["rows"], 1):
                 row_unit = r[0].get("unit") if isinstance(r[0], dict) else None
                 name = r[0]["label"] if isinstance(r[0], dict) else r[0]
                 for v, col in list(zip(r, t["columns"], strict=True))[1:]:
-                    w.writerow([_safe_cell(x) for x in (title, t["title"], name if name is not None else i, col["label"], v["label"] if isinstance(v, dict) else v, row_unit if col["unit"] == "value" else col["unit"])])
+                    w.writerow([cell(x) for x in (title, t["title"], name if name is not None else i, col["label"], v["label"] if isinstance(v, dict) else v, row_unit if col["unit"] == "value" else col["unit"])])
     return "\ufeff" + out.getvalue()
 
 

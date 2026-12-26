@@ -303,3 +303,35 @@ def quantity(v, unit: str, lang: str, signed: bool = False) -> str:
     if unit not in UNITS:
         return text
     return text + ("" if unit == "pct" and lang == "en" else "\u00a0") + _get(UNITS, unit, lang)
+
+
+# ——— data quality: what a rule found, why it matters, what its correction does
+QUALITY = {
+    "empty_geometry": (("Empty shape", "Пустая геометрия"), ("The object has no place on the map, so no calculation can use it.", "У объекта нет места на карте, расчёты его не видят."), ("Leave these objects out", "Убрать такие объекты")),
+    "wrong_shape": (("Unusual shape for the category", "Необычная форма для категории"), ("For example a street drawn as a point. Areas and lengths of such objects are not counted.", "Например, улица отмечена точкой. Площадь и длина таких объектов не считаются."), None),
+    "tiny": (("Too small to be real", "Слишком маленький объект"), ("An area under 2 m² or a line under 0.5 m is usually a slip of the hand.", "Площадь меньше 2 м² или линия короче 0,5 м обычно получаются случайно."), None),
+    "huge": (("Unusually large building", "Необычно большое здание"), ("One outline is larger than 15 ha. It may be a whole block or a territory.", "Один контур больше 15 га. Возможно, это целый квартал или территория."), None),
+    "overlapping_buildings": (("Buildings on top of each other", "Здания накладываются друг на друга"), ("More than half of the smaller outline lies on another building. The built-up area counts the ground once, the number of buildings counts both.", "Больше половины меньшего контура лежит на другом здании. В площади застройки земля учтена один раз, в числе зданий оба."), None),
+    "same_geometry": (("Repeated objects", "Повторяющиеся объекты"), ("The same shape in the same category occurs more than once, so counts are too high.", "Одна и та же форма в одной категории встречается несколько раз, поэтому количество завышено."), ("Keep one object of each group", "Оставить по одному объекту")),
+    "repeated_ref": (("Repeated identifier", "Повторяющийся номер"), ("Two objects share one identifier, so versions cannot be compared reliably.", "У двух объектов один номер, поэтому версии нельзя надёжно сравнить."), None),
+    "swapped_coordinates": (("Latitude and longitude are swapped", "Широта и долгота перепутаны"), ("The object falls into the city only when its coordinates change places.", "Объект попадает в город, только если поменять координаты местами."), ("Put the coordinates in the right order", "Поставить координаты в правильном порядке")),
+    "outside_workspace": (("Outside the city", "За пределами города"), ("The object is outside the area of the workspace and takes no part in the calculations.", "Объект лежит за пределами рабочей области и в расчётах не участвует."), ("Leave these objects out", "Убрать такие объекты")),
+    "no_ref": (("No identifier", "Нет номера"), ("Without an identifier an object is matched between versions only by its shape.", "Без номера объект в разных версиях можно узнать только по форме."), None),
+    "no_name": (("No name", "Нет названия"), ("Parks, schools, clinics and districts are shown and compared by name.", "Парки, школы, больницы и районы показываются и сравниваются по названию."), None),
+    "untidy_name": (("Extra spaces in the name", "Лишние пробелы в названии"), ("Such a name is not found by an exact search and sorts wrongly.", "Такое название не находит точный поиск, и оно встаёт не на своё место в списке."), ("Remove the extra spaces", "Убрать лишние пробелы")),
+    "garbled_text": (("Unreadable text", "Нечитаемый текст"), ("The name was probably saved in another encoding.", "Название, вероятно, сохранено в другой кодировке."), None),
+    "unreadable_levels": (("Number of storeys cannot be read", "Этажность не читается"), ("The floor area of these buildings is not calculated.", "Площадь этажей этих зданий не считается."), None),
+    "no_attributes": (("Nothing but a shape", "Только форма, без свойств"), ("There is no name, no kind and no property.", "Нет ни названия, ни вида, ни других свойств."), None),
+    "no_date": (("No date of the data", "Не указана дата данных"), ("Without a date the version cannot take part in a comparison over time.", "Без даты версию нельзя сравнить с другой во времени."), None),
+    "old_data": (("Old data", "Старые данные"), ("The data describes the city more than three years ago.", "Данные описывают город больше трёх лет назад."), None),
+    "no_license": (("No licence", "Не указана лицензия"), ("It is unclear whether the data may be published.", "Непонятно, можно ли публиковать эти данные."), None),
+    "no_provider": (("No source", "Не указан источник"), ("Nobody can check where the data comes from.", "Нельзя проверить, откуда взяты данные."), None),
+    "crs_assumed": (("Coordinate system not recorded", "Система координат не записана"), ("The file did not say it and the import assumed longitude and latitude.", "В файле её не было, и при загрузке приняты долгота и широта."), None),
+    "rejected_records": (("Records left out at import", "Записи, не принятые при загрузке"), ("The import log says why each one was refused.", "Причина по каждой записи есть в журнале загрузки."), None),
+    "repaired_records": (("Shapes repaired at import", "Контуры, исправленные при загрузке"), ("Outlines that crossed themselves were rebuilt. The import log lists them.", "Контуры, которые пересекали сами себя, перестроены. Список есть в журнале загрузки."), None),
+}
+
+
+def quality(code: str, lang: str) -> dict:
+    title, why, correction = QUALITY[code]
+    return {"title": title[_i(lang)], "why": why[_i(lang)], "correction": correction[_i(lang)] if correction else None}

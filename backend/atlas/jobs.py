@@ -16,7 +16,7 @@ from sqlalchemy import delete, or_, select, update
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
-from . import backup, events, storage
+from . import backup, events, quality, storage
 from .ai import agents
 from .analytics import registry
 from .config import settings
@@ -33,6 +33,7 @@ from .models import (
     Job,
     Notification,
     Organization,
+    QualityReport,
     RateBucket,
     Report,
     SystemEvent,
@@ -94,7 +95,7 @@ def _notify(db: Session, job: Job, code: str, **data) -> None:
 
 def _mark_failed(db: Session, job: Job, code: str, message: str) -> None:
     job.status, job.error_code, job.error, job.finished_at, job.leased_until = "failed", code, message, datetime.now(UTC), None
-    for model in (AnalysisRun, Report):
+    for model in (AnalysisRun, Report, QualityReport):
         values = {"status": "failed", "error": message} | ({"error_code": code} if model is AnalysisRun else {})
         db.execute(update(model).where(model.job_id == job.id, model.status.in_(("queued", "running"))).values(**values))
     _notify(db, job, f"{job.kind}_failed", error=message, name=job.payload.get("name"))
@@ -110,6 +111,8 @@ def _import(db: Session, ws: Workspace, job: Job, progress):
                         observed_on=date.fromisoformat(p["observed_on"]) if p.get("observed_on") else None, sha256=p.get("sha256"), job=job, user_id=job.created_by, on_progress=progress)
     db.add(AuditLog(org_id=job.org_id, workspace_id=ws.id, user_id=job.created_by, action="dataset.imported", subject_type="dataset", subject_id=str(dataset.id),
                     data={"name": dataset.name, "stored": summary["stored"], "rejected": summary["rejected"], "version": summary["version"]}))
+    if summary["active"]:
+        quality.request(db, ws, dataset, job.created_by)  # new data is checked at once; a check changes nothing
     return summary, {"name": dataset.name, "dataset_id": str(dataset.id), "stored": summary["stored"], "rejected": summary["rejected"]}
 
 
@@ -142,7 +145,29 @@ def _mission(db: Session, ws: Workspace, job: Job, progress):
     return out, {"name": job.payload["goal"][:120], "report_id": out["report_id"]}
 
 
-HANDLERS = {"import": _import, "demo": _demo, "analysis": _analysis, "report": _report, "mission": _mission}
+def _quality_report(db: Session, ws: Workspace, job: Job) -> QualityReport:
+    report = db.get(QualityReport, uuid.UUID(job.payload["report_id"]))
+    if not report or report.workspace_id != ws.id:
+        raise AtlasError("dataset_deleted", "The dataset was deleted before the check finished")
+    return report
+
+
+def _quality(db: Session, ws: Workspace, job: Job, progress):
+    report = _quality_report(db, ws, job)
+    quality.check(db, ws, report, progress)
+    return {"report_id": str(report.id)}, None
+
+
+def _correction(db: Session, ws: Workspace, job: Job, progress):
+    report = _quality_report(db, ws, job)
+    version, done = quality.fix(db, ws, report, job.payload["codes"], job.created_by, progress)
+    dataset = db.get(Dataset, report.dataset_id)
+    db.add(AuditLog(org_id=job.org_id, workspace_id=ws.id, user_id=job.created_by, action="dataset.corrected", subject_type="dataset", subject_id=str(dataset.id), data={"name": dataset.name, "version": version.number, **done}))
+    fresh = quality.request(db, ws, dataset, job.created_by)
+    return {"dataset_id": str(dataset.id), "version": version.number, "report_id": str(fresh.id), **done}, {"name": dataset.name, "dataset_id": str(dataset.id), "version": version.number}
+
+
+HANDLERS = {"quality": _quality, "correction": _correction, "import": _import, "demo": _demo, "analysis": _analysis, "report": _report, "mission": _mission}
 
 
 def run_job(job_id: uuid.UUID, attempt: int) -> str:
