@@ -1,6 +1,6 @@
 'use client'
 import type { FeatureCollection, Geometry } from 'geojson'
-import { AttributionControl, Map as GLMap, NavigationControl, ScaleControl, setWorkerUrl, type MapMouseEvent, type StyleSpecification } from 'maplibre-gl'
+import { AttributionControl, FullscreenControl, Map as GLMap, NavigationControl, ScaleControl, setWorkerUrl, type MapMouseEvent, type StyleSpecification } from 'maplibre-gl'
 import { useLocale, useTranslations } from 'next-intl'
 import { useEffect, useImperativeHandle, useMemo, useRef, useState, type RefObject } from 'react'
 import { areaOf, crossesItself, lengthOf } from '@/lib/geo'
@@ -73,7 +73,7 @@ export function CityMap(props: Props) {
     try {
       m = new GLMap({
         container: box.current, style: { version: 8, sources: {}, layers: [] }, bounds: bbox, fitBoundsOptions: { padding: 24 }, attributionControl: false, maxPitch: 70, minZoom: 2, maxZoom: 20,
-        locale: { 'NavigationControl.ZoomIn': t('map.zoomIn'), 'NavigationControl.ZoomOut': t('map.zoomOut'), 'NavigationControl.ResetBearing': t('map.north'), 'Map.Title': label, ...(locale === 'ru' && { 'ScaleControl.Meters': 'м', 'ScaleControl.Kilometers': 'км', 'ScaleControl.Feet': 'фут', 'ScaleControl.Miles': 'ми' }) },
+        locale: { 'FullscreenControl.Enter': t('map.fullscreen'), 'FullscreenControl.Exit': t('map.fullscreenOff'), 'NavigationControl.ZoomIn': t('map.zoomIn'), 'NavigationControl.ZoomOut': t('map.zoomOut'), 'NavigationControl.ResetBearing': t('map.north'), 'Map.Title': label, ...(locale === 'ru' && { 'ScaleControl.Meters': 'м', 'ScaleControl.Kilometers': 'км', 'ScaleControl.Feet': 'фут', 'ScaleControl.Miles': 'ми' }) },
       })
     } catch {
       queueMicrotask(() => setFailed('webgl'))
@@ -84,6 +84,7 @@ export function CityMap(props: Props) {
     m.once('style.load', () => { ready.current = true; if (wanted.current) m.setStyle(wanted.current, { diff: true }) })
     ;(box.current as HTMLDivElement & { atlasMap?: GLMap }).atlasMap = m
     m.addControl(new NavigationControl({ visualizePitch: true }), 'top-right')
+    m.addControl(new FullscreenControl({ container: box.current!.parentElement! }), 'top-right')
     m.addControl(new ScaleControl({ maxWidth: 120, unit: f.units }), 'bottom-left')
     m.addControl(new AttributionControl({ compact: true }), 'bottom-right')
     const pick = (e: MapMouseEvent) => {
@@ -117,7 +118,7 @@ export function CityMap(props: Props) {
       waiting = requestAnimationFrame(() => {
         const { props: p } = live.current
         if (!ready.current || p.draw) return setTip(null)
-        const layers = m.getStyle().layers.map((l) => l.id)
+        const layers = m.getLayersOrder()
         const own = p.tell ? m.queryRenderedFeatures(e.point, { layers: layers.filter((l) => l === 'result-fill' || l === 'result-point' || l === 'result-line') })[0] : undefined
         const props = own && live.current.props.result?.features[Number(own.id)]?.properties
         const named = props ? undefined : m.queryRenderedFeatures(e.point, { layers: layers.filter((l) => l.startsWith('data:') && !l.endsWith(':label')) }).find((x) => x.properties.name && !['boundary', 'landuse'].includes(p.layers.find((l) => l.id === x.layer.id.split(':')[1])?.category ?? ''))
@@ -171,7 +172,7 @@ export function CityMap(props: Props) {
     <div className="map" role="region" aria-label={label}>
       <div className="gl" ref={box} data-testid="map" />
       {coords && cursor && <div className="coords" aria-hidden="true">{cursor[1].toFixed(5)}, {cursor[0].toFixed(5)}</div>}
-      {tip && <div className="tip" data-testid="tip" style={{ left: tip.x, top: tip.y }}><span>{tip.text}</span></div>}
+      {tip && <div className="tip" style={{ left: tip.x, top: tip.y }}><span data-testid="tip">{tip.text}</span></div>}
       {guide && (
         <div className="hint row" role="status">
           <span>{guide}</span>

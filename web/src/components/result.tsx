@@ -2,7 +2,7 @@
 import { useLocale, useTranslations } from 'next-intl'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
-import { useMemo, useRef, type ReactNode, type RefObject } from 'react'
+import { useMemo, useRef, useState, type ReactNode, type RefObject } from 'react'
 import { api, download } from '@/lib/api'
 import { useFormat } from '@/lib/format'
 import { bboxOf, roomy, unite } from '@/lib/geo'
@@ -123,7 +123,7 @@ export function RunMap({ run, changes, handle: outer }: { run: Run; changes?: Ch
   return (
     <figure className="stack tight">
       <div className="framed"><CityMap workspace={ws.data.id} bbox={box ?? ws.data.bbox} layers={quiet} label={t('result.mapOf', { title: run.title })} result={run.geo} tell={tell} changes={changes} selected={run.geo.sites?.length ? { type: 'GeometryCollection', geometries: run.geo.sites } : null} outline={run.result!.area.name || (area?.type && area.type !== 'workspace') ? run.result!.area.outline : null} handle={handle} /></div>
-      <figcaption className="row between wrap"><Legend geo={run.geo} /></figcaption>
+      <figcaption className="row between wrap"><Legend geo={run.geo} />{box && <Button tone="quiet" onClick={() => handle.current?.fit(box)}>{t('map.whole')}</Button>}</figcaption>
     </figure>
   )
 }
@@ -173,6 +173,32 @@ function PlanFromSites({ run }: { run: Run }) {
   return <div className="stack tight"><div><Button tone="primary" disabled={make.isPending} onClick={() => make.mutate()}>{t('plan.make', { n: sites.length })}</Button></div><ErrorNote error={make.error} /></div>
 }
 
+/** Only a person knows that a found place is somebody's yard. Marked places are left out and the search runs again. */
+function OtherPlaces({ run }: { run: Run }) {
+  const t = useTranslations()
+  const router = useRouter()
+  const id = useWsId()
+  const can = useCan()
+  const [no, setNo] = useState<number[]>([])
+  const table = run.result!.tables.find((x) => x.key === 'sites')
+  const at = (key: string) => table?.columns.findIndex((c) => c.key === key) ?? -1
+  const again = useWrite<void, Run>((_, path) => {
+    const points = no.map((i) => [table!.rows[i][at('lon')], table!.rows[i][at('lat')]])
+    return api(`${path}/analyses`, { body: { kind: run.kind, params: { ...run.params, avoid: [...((run.params.avoid as unknown[]) ?? []), ...points] } } })
+  }, ['analyses'], (next) => router.push(`/w/${id}/analyses/${next.id}`))
+  // A scenario adds objects of its own, and a search inside one is started from it.
+  if (!table?.rows.length || run.scenario || !can('analysis.run')) return null
+  return (
+    <fieldset className="stack tight refuse">
+      <legend><strong>{t('refuse.title')}</strong></legend>
+      <p className="muted small">{t('refuse.text')}</p>
+      <div className="row wrap">{table.rows.map((row, i) => <label key={i} className="check"><input type="checkbox" checked={no.includes(i)} onChange={(e) => setNo(e.target.checked ? [...no, i] : no.filter((x) => x !== i))} />{t('plan.place', { n: Number(row[0]) })}</label>)}</div>
+      <div><Button disabled={!no.length || again.isPending} onClick={() => again.mutate()}>{t('refuse.again')}</Button></div>
+      <ErrorNote error={again.error} />
+    </fieldset>
+  )
+}
+
 /** A finished calculation: what was found, the figures, the map, the tables, and what it rests on. */
 export function RunView({ id, onDeleted, changes, head = true, extra }: { id: string; onDeleted?: () => void; changes?: Change[]; head?: boolean; extra?: ReactNode }) {
   const t = useTranslations()
@@ -209,6 +235,7 @@ export function RunView({ id, onDeleted, changes, head = true, extra }: { id: st
       {extra}
       <div ref={frame}><RunMap run={r} changes={changes} handle={map} /></div>
       {r.result!.tables.filter((x) => x.rows.length).map((x) => <section key={x.key} className="stack tight"><h2>{x.title}</h2><ResultTable table={x} onShow={show} shown={(name) => places.has(name)} /></section>)}
+      {r.kind === 'site_search' && <OtherPlaces key={r.id} run={r} />}
       <Basis run={r} />
     </div>
   )

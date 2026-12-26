@@ -96,7 +96,7 @@ test('mission: sign in, two scenarios, layers, analysis, data quality, report', 
   })
   await test.step('13. the data quality center', async () => {
     await go('data?tab=quality')
-    await page.getByTestId('quality').getByRole('link').first().click()
+    await page.getByTestId('quality').getByRole('link', { name: /buildings/i }).first().click()
     await page.waitForURL(/data\/quality\/[0-9a-f-]{36}$/)
     await expect(page.locator('li[data-code]').first()).toBeVisible()
   })
