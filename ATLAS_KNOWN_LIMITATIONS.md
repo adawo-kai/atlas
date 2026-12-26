@@ -37,7 +37,7 @@ Read this before relying on a result or opening ATLAS to other people.
 - Every object drawn by hand makes a new version of its dataset. Hundreds of such edits will take space.
 - Two people do not see each other's edits live. Scenarios, layers, names, descriptions and settings are protected: the second person is told what the first one wrote before it can be replaced. Saved views are not: there the later save wins.
 - Without a connected model the assistant understands a limited set of questions and says so when it does not.
-- No raster layers, no satellite images, no public transport timetables. Travel by bus is an estimate: one average speed, the same wait at every boarding (changes included), both directions along the same line, no traffic jams.
+- No raster layers, no satellite images, no public transport timetables. Travel by bus is an estimate: one average speed, the same wait at every boarding (changes included), no intervals, so rare lines look better and streets with many lines worse than they are, no traffic jams.
 - Interface languages: English and Russian.
 - A visitor who is not signed in causes one `401` line in the browser console on the front page. This is expected.
 

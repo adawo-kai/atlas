@@ -2,11 +2,12 @@
 
     uv run --no-project --with rasterio --with shapely python scripts/osm_city/extra.py people <folder> <population.tif> <date>
     python scripts/osm_city/extra.py routes <folder> <country.osm.pbf> <date> <relation id>,<relation id>...
+    python scripts/osm_city/bishkek_bus.py <folder>          the lines of Bishkek as the city publishes them
     python scripts/osm_city/extra.py add <folder> "<name of the city in ATLAS>"
 
 People: the grid of WorldPop, https://data.worldpop.org (CC BY 4.0), "Global_2015_2030 ... constrained". A cell belongs to the city when its centre lies in the outline of city.json.
-Routes: only lines named by their relation, because old lines stay on the map for years. The first two make files, the third adds them to a city; what the city already has stays as it is.
-Run the last two with the Python of backend/.venv.
+Routes: only lines named by their relation, because old lines stay on the map for years. Those make files, "add" puts them into a city; what the city already has stays as it is, only the lines of the city take the place of the few from OpenStreetMap.
+Run the last three with the Python of backend/.venv.
 """
 import gzip
 import json
@@ -26,7 +27,12 @@ WORDS = {
                ("Жители", "Оценка числа жителей по ячейкам около 100 м", "Это модель, а не перепись: сумма по городу близка к официальной, а отдельные ячейки могут сильно отличаться.")),
     "routes": ("transit_route", ("Bus lines", "The few bus lines that are mapped and still run", "Only a small part of the lines of the city, without a timetable. The course of a line may have changed."),
                ("Маршруты автобусов", "Несколько автобусных маршрутов, которые есть на карте и работают", "Это малая часть маршрутов города, без расписания. Схема движения могла измениться.")),
+    "lines": ("transit_route", ("City bus lines", "Buses, electric buses and minibuses of the city and its suburbs, each direction on its own", "No timetable and no intervals. Some lines are drawn roughly. Night variants are left out. Suburban lines are cut at the edge of the map."),
+              ("Маршруты города", "Автобусы, электробусы и микроавтобусы города и пригорода, каждое направление отдельно", "Расписания и интервалов нет. Некоторые линии нарисованы грубо. Ночные варианты не вошли. Пригородные маршруты обрезаны по краю карты.")),
 }
+CITY_HALL = {"provider": "Мэрия Бишкека, портал e-meria.kg", "source_url": "https://e-meria.kg/transport-map", "license": "Not stated by the source: ask cdt@meria.kg before publishing",
+             "attribution": "© Мэрия города Бишкек, e-meria.kg", "scale_note": "Lines drawn along streets, usually within 25 m of them"}
+SOURCES = {"people": WORLDPOP, "lines": CITY_HALL}
 
 
 def write(folder: Path, stem: str, features: list[dict], observed: str) -> None:
@@ -98,12 +104,18 @@ def add(folder: Path, title: str) -> None:
             file = folder / f"{stem}.geojson.gz"
             if not file.exists():
                 continue
-            if db.scalar(select(Feature.id).join(Dataset, Dataset.active_version_id == Feature.version_id).where(Dataset.workspace_id == ws.id, Feature.category == category).limit(1)):
+            there = db.scalars(select(Dataset).where(Dataset.workspace_id == ws.id, Dataset.id.in_(
+                select(Dataset.id).join(Feature, Feature.version_id == Dataset.active_version_id).where(Dataset.workspace_id == ws.id, Feature.category == category)))).all()
+            if stem == "lines" and there and all(d.provider == OSM["provider"] for d in there):
+                for d in there:  # its version stays and can be made active again
+                    d.active_version_id = None
+                    print(f"taken out of use: {d.name}")
+            elif there:
                 print(f"{stem}: the city already has them, nothing is changed")
                 continue
             name, about, gaps = words[ru]
             raw = gzip.open(file).read()
-            ds = Dataset(org_id=ws.org_id, workspace_id=ws.id, name=name, description=about, limitations=gaps, category="custom", created_by=ws.created_by, **(WORLDPOP if stem == "people" else OSM))
+            ds = Dataset(org_id=ws.org_id, workspace_id=ws.id, name=name, description=about, limitations=gaps, category="custom", created_by=ws.created_by, **SOURCES.get(stem, OSM))
             db.add(ds)
             db.flush()
             with tempfile.TemporaryDirectory() as tmp:

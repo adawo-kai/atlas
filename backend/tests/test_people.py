@@ -109,6 +109,28 @@ def test_a_bus_takes_people_farther(db, lived_in):
     assert slow["people_by_transit"] == slow["people_on_foot"]  # nobody waits longer than the whole trip
 
 
+def test_a_bus_runs_only_the_way_its_line_is_drawn(db, lived_in):
+    c = ll(shapely.Point(950, 500))
+    ask = {"point": [c.x, c.y], "minutes": 10, "wait_min": 1}
+    there = ll(shapely.LineString([(0, 500), (1000, 500)]))
+    tag = text("""update features set props = '{"ref": "7", "oneway": "yes"}' where category = 'transit_route'""")
+    add_dataset(db, lived_in, "Line out", [("transit_route", "bus", "7", "bus/7/out", there)])
+    db.execute(tag)
+    m, _ = values(db, lived_in, "transit_reach", ask)
+    assert m["transit_lines"] == 1 and m["people_by_transit"] == m["people_on_foot"]  # this is its last stop
+    add_dataset(db, lived_in, "Line back", [("transit_route", "bus", "7", "bus/7/back", there.reverse())])
+    db.execute(tag)
+    m, _ = values(db, lived_in, "transit_reach", ask)
+    assert m["transit_lines"] == 1 and m["people_by_transit"] > m["people_on_foot"]
+
+
+def test_a_line_that_passes_a_stop_twice_stops_twice():
+    from atlas.analytics.transit import _stations
+    out_and_back = shapely.LineString([(0, 0), (2000, 0), (2000, 5), (0, 5)])
+    at = _stations(out_and_back, np.array([shapely.Point(500, 10), shapely.Point(1200, 10)], dtype=object))
+    assert at == pytest.approx([500, 1200, 2805, 3505], abs=40)  # beside a cut of the line a stop may move a little
+
+
 def test_the_whole_area_is_the_city_and_not_its_margin(db, city):
     whole = resolve_area(db, city, {"type": "workspace"})
     assert whole.name is None and whole.m2 > 990_000
