@@ -518,11 +518,18 @@ def test_address_of_the_visitor():
 
 
 def test_many_requests_at_once_do_not_block_each_other(team):
-    """Each of these holds a connection and counts a limit in another one; from one shared pool they stopped for 30 seconds."""
+    """Many people at once in one event loop, as in the real server. Requests that waited for a connection once held every thread, so nobody could finish."""
+    import asyncio
     import time
-    from concurrent.futures import ThreadPoolExecutor
-    people = [team.join("analyst") for _ in range(4)]
+
+    import httpx
+
+    from atlas.main import app
+    people = ["; ".join(f"{k}={v}" for k, v in team.join("analyst").http.cookies.items()) for _ in range(8)]
+
+    async def flood():
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app, raise_app_exceptions=False), base_url="http://testserver", headers={"X-Atlas-Request": "1"}, timeout=40) as c:
+            return await asyncio.gather(*(c.post(f"/api/v1{team.base}/analyses", json={"kind": "nope"}, headers={"Cookie": p}) for _ in range(10) for p in people))
     started = time.monotonic()
-    with ThreadPoolExecutor(40) as pool:
-        codes = list(pool.map(lambda i: people[i % 4].http.post(f"/api/v1{team.base}/analyses", json={"kind": "nope"}).status_code, range(80)))
-    assert set(codes) == {404} and time.monotonic() - started < 20
+    assert {r.status_code for r in asyncio.run(flood())} == {404} and time.monotonic() - started < 15
+

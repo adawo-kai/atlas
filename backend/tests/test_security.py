@@ -15,9 +15,9 @@ from atlas.db import new_session
 from atlas.main import app
 
 HOSTILE = ["'; drop table users; --", "' or '1'='1", "\") or 1=1 --", "%' union select password_hash from users --", "{{7*7}}", "${7*7}", "<script>alert(1)</script>", "\"><img src=x onerror=alert(1)>", "#read(\"/etc/passwd\")", "../../etc/passwd", "\\"]
-OPEN = {("POST", "/auth/register"), ("POST", "/auth/login"), ("GET", "/auth/me"), ("GET", "/invitations/{token}"), ("GET", "/healthz"), ("GET", "/readyz")}
-# Conversations with the assistant are personal: everybody may delete their own, and the address finds no others.
-VIEWER_MAY = {("DELETE", "/workspaces/{workspace_id}/ai/conversations/{conversation_id}")}
+OPEN = {("POST", "/auth/register"), ("POST", "/auth/login"), ("GET", "/auth/me"), ("GET", "/invitations/{token}"), ("GET", "/healthz"), ("GET", "/readyz"), ("GET", "/meta"), ("POST", "/auth/logout")}
+# Conversations and comments are personal: everybody may delete their own, and the right to delete others' is checked after the comment is found.
+VIEWER_MAY = {("DELETE", "/workspaces/{workspace_id}/ai/conversations/{conversation_id}"), ("DELETE", "/workspaces/{workspace_id}/comments/{comment_id}")}
 
 
 def routes():
@@ -109,6 +109,7 @@ def test_secret_is_closed_in_the_database():
         vault.reveal(kept[:-6] + "AAAAA=", f"totp:{user}")
 
 
+@pytest.mark.xdist_group("backup")  # an archive made in the middle of this test would hold a secret whose key is gone
 def test_keys_can_be_changed(monkeypatch):
     p = Person()
     secret = _two_step(p)
@@ -125,6 +126,9 @@ def test_keys_can_be_changed(monkeypatch):
     with pytest.raises(vault.VaultError):
         vault.reveal(_stored(p)[1], f"totp:{user}")
     assert callable(admin.rotate_secrets)
+    with new_session() as db:
+        db.execute(text("update users set totp_secret = :s where id = :i"), {"s": kept, "i": user})
+        db.commit()
 
 
 # ——— the record

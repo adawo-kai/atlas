@@ -1,9 +1,11 @@
 """Who may do what. Every workspace route goes through workspace_ctx(), every organization route through org_ctx()."""
+import asyncio
 import ipaddress
 import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Annotated
+from weakref import WeakKeyDictionary
 
 from fastapi import Depends, Request
 from sqlalchemy import select
@@ -48,7 +50,18 @@ def permissions_of(role: str) -> list[str]:
     return sorted(p for p, roles in PERMISSIONS.items() if role in roles)
 
 
-def get_db():
+# A request that waits for a connection must not hold a thread meanwhile: with all threads waiting, the requests that already have a connection
+# could never finish. So the wait is here, on the event loop, and there are fewer places than connections in the pool of db.py.
+PLACES = 16
+_places: WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Semaphore] = WeakKeyDictionary()
+
+
+async def _place():
+    async with _places.setdefault(asyncio.get_running_loop(), asyncio.Semaphore(PLACES)):
+        yield
+
+
+def get_db(_: Annotated[None, Depends(_place, scope="function")]):
     s = new_session()
     try:
         yield s

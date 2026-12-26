@@ -11,8 +11,8 @@ from .config import settings
 def engine():
     return create_engine(
         settings().database_url.get_secret_value(),
-        pool_size=10,
-        max_overflow=10,
+        pool_size=10 if settings().env != "test" else 4,  # tests run in many processes beside the working program and must not take all connections
+        max_overflow=10 if settings().env != "test" else 13,
         pool_pre_ping=True,
         pool_timeout=10,
         hide_parameters=True,  # an error in the log must not carry addresses or password hashes
@@ -24,7 +24,7 @@ def engine():
 def counters():
     """A small pool of its own for rate limits. They are counted while the request already holds a connection: from one shared
     pool, many requests at once would each hold one and wait for a second for ever."""
-    return create_engine(settings().database_url.get_secret_value(), pool_size=4, max_overflow=2, pool_pre_ping=True, pool_timeout=10, hide_parameters=True,
+    return create_engine(settings().database_url.get_secret_value(), pool_size=4 if settings().env != "test" else 1, max_overflow=2, pool_pre_ping=True, pool_timeout=10, hide_parameters=True,
                          connect_args={"options": "-c statement_timeout=5000 -c timezone=UTC"})
 
 
