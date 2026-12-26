@@ -1,12 +1,14 @@
 'use client'
 import { useTranslations } from 'next-intl'
 import Link from 'next/link'
+import { useSearchParams } from 'next/navigation'
 import { useState, type FormEvent } from 'react'
 import { api } from '@/lib/api'
 import { useFormat } from '@/lib/format'
 import { useCan, useDatasets, useWorkspace, useWrite, useWs } from '@/lib/hooks'
 import type { Dataset, Job, List } from '@/lib/types'
 import { PageHead } from '../shell'
+import { QualityOverview } from './quality'
 import { Button, Dialog, Empty, ErrorNote, Input, JobPill, Load, Pill, Progress, Select, Tabs } from '../ui'
 
 export const FILE_TYPES = '.geojson,.json,.csv,.kml,.zip,.gpkg'
@@ -105,13 +107,13 @@ export function DataCenter() {
   const can = useCan()
   const ws = useWorkspace().data!
   const datasets = useDatasets()
-  const [tab, setTab] = useState<'catalog' | 'jobs'>('catalog')
+  const [tab, setTab] = useState<'catalog' | 'quality' | 'jobs'>(useSearchParams().get('tab') === 'quality' ? 'quality' : 'catalog')
   const [adding, setAdding] = useState(false)
   return (
     <div className="page">
       <PageHead title={t('nav.data')} text={t('data.text')}>{can('data.edit') && <Button tone="primary" icon="plus" onClick={() => setAdding(true)}>{t('data.add')}</Button>}</PageHead>
-      <Tabs label={t('nav.data')} value={tab} onChange={setTab} items={[['catalog', t('data.catalog')], ['jobs', t('data.jobs')]]} />
-      {tab === 'jobs' ? <Jobs /> : (
+      <Tabs label={t('nav.data')} value={tab} onChange={setTab} items={[['catalog', t('data.catalog')], ['quality', t('quality.title')], ['jobs', t('data.jobs')]]} />
+      {tab === 'jobs' ? <Jobs /> : tab === 'quality' ? <QualityOverview /> : (
         <Load of={datasets} height={400}>
           {(d) => d.items.length ? (
             <div className="table">

@@ -2,9 +2,11 @@
 import type { Geometry } from 'geojson'
 import { useTranslations } from 'next-intl'
 import Link from 'next/link'
-import { useDeferredValue, useEffect, useRef, useState } from 'react'
+import { useSearchParams } from 'next/navigation'
+import { useCallback, useDeferredValue, useEffect, useRef, useState } from 'react'
 import { api, query } from '@/lib/api'
 import { useFormat } from '@/lib/format'
+import { bboxOf } from '@/lib/geo'
 import { useCan, useLayers, useRun, useWorkspace, useWrite, useWs } from '@/lib/hooks'
 import { CATEGORY } from '@/lib/scale'
 import type { Hit, List, MapObject } from '@/lib/types'
@@ -136,13 +138,22 @@ export function Explorer() {
   const { layers, change, reorder, show } = useLayerEdits(server.data?.items)
   const [dragged, setDragged] = useState<string | null>(null)
   const [basemap, setBasemap] = useState<Basemap>('atlas')
-  const [picked, setPicked] = useState<{ hits: Picked[]; id: string } | null>(null)
+  // A link from another page opens the map at one object.
+  const wanted = useSearchParams().get('object')
+  const asked = wanted && /^[0-9a-f-]{36}$/.test(wanted) ? wanted : null
+  const shown = useRef(false)
+  const [picked, setPicked] = useState<{ hits: Picked[]; id: string } | null>(() => (asked ? { hits: [], id: asked } : null))
   const [geometry, setGeometry] = useState<Geometry | null>(null)
   const [tool, setTool] = useState<{ mode: DrawMode; measure: boolean } | null>(null)
   const [drawn, setDrawn] = useState<Geometry | null>(null)
   const [settings, setSettings] = useState<string | null>(null)
   const [panel, setPanel] = useState(false)
   const handle = useRef<MapHandle | null>(null)
+  const outline = useCallback((g: Geometry | null) => {
+    setGeometry(g)
+    const b = asked && !shown.current ? bboxOf(g) : null
+    if (b) { shown.current = true; handle.current?.fit(b) }
+  }, [asked])
   const move = (id: string, step: number) => {
     const ids = layers.map((l) => l.id), i = ids.indexOf(id), j = i + step
     if (j < 0 || j >= ids.length) return
@@ -218,7 +229,7 @@ export function Explorer() {
           onDraw={(g) => { if (!g) return setTool(null); if (!tool?.measure) { setDrawn(g); setTool(null) } }}
           onPick={(hits) => { setPicked(hits.length ? { hits, id: hits[0].id } : null); if (!hits.length) setGeometry(null) }} />
       </div>
-      {picked && <ObjectPanel key={picked.id} id={picked.id} others={picked.hits} onPick={(id) => setPicked({ ...picked, id })} onClose={() => { setPicked(null); setGeometry(null) }} onGeometry={setGeometry} />}
+      {picked && <ObjectPanel key={picked.id} id={picked.id} others={picked.hits} onPick={(id) => setPicked({ ...picked, id })} onClose={() => { setPicked(null); setGeometry(null) }} onGeometry={outline} />}
       {settings && layers.some((l) => l.id === settings) && <LayerSettings layer={layers.find((l) => l.id === settings)!} onChange={(p, save) => change(settings, p, save)} zoom={() => handle.current?.view()?.zoom} onClose={() => setSettings(null)} />}
       {drawn && <NewObject geometry={drawn} onClose={() => { setDrawn(null); setTool(null) }} />}
     </div>

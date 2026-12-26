@@ -60,6 +60,7 @@ def test_every_rule_finds_what_was_planted(db, spoiled):
     assert found == EXPECTED
     assert r.objects == len(PLANTED) and r.status == "succeeded" and digest(db, v.id) == before
     assert r.clean in (1, 2)  # the unnamed school, and one of the two houses that lie on each other: which one is marked depends on their ids
+    assert 0 < r.summary["facts"]["extent_share"] < 100  # one object far away does not make the data cover the city
     for lang in ("en", "ru"):
         assert all(texts.quality(c, lang)["title"] for c in quality.GROUPS)
     assert set(texts.QUALITY) == set(quality.GROUPS) and {c for c, x in texts.QUALITY.items() if x[2]} == set(quality.FIXES)

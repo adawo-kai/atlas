@@ -118,6 +118,8 @@ def _import(db: Session, ws: Workspace, job: Job, progress):
 
 def _demo(db: Session, ws: Workspace, job: Job, progress):
     fill_demo(db, ws, progress)
+    for dataset in db.scalars(select(Dataset).where(Dataset.workspace_id == ws.id, Dataset.active_version_id.is_not(None))):
+        quality.request(db, ws, dataset, job.created_by)
     return {"workspace_id": str(ws.id)}, {"name": ws.name}
 
 

@@ -28,10 +28,22 @@ export interface LayerSet { id: string; name: string; description: string | null
 export interface Version {
   id: string; number: number; observed_on: string | null; file_name: string | null; file_sha256: string | null; source_srid: number | null; feature_count: number; rejected_count: number; repaired_count: number
   geometry_types: { type: string; count: number }[] | null; bbox: BBox | null; created_at: string; active: boolean
+  made_from: string | null; corrections: { codes: string[]; removed: number; moved: number; renamed: number } | null
 }
 export interface Dataset {
   id: string; name: string; description: string | null; category: string; provider: string | null; source_url: string | null; license: string | null; attribution: string | null; scale_note: string | null; limitations: string | null
   origin: string; is_synthetic: boolean; created_at: string; updated_at: string; active_version_id: string | null; versions: Version[]; job: Job | null
+}
+/** One check of one version of a dataset. */
+export interface QualityHead {
+  id: string; dataset_id: string; version_id: string; version: number | null; status: Job['status']; objects: number | null; clean: number | null; clean_share: number | null; errors: number | null; warnings: number | null
+  error: string | null; created_at: string; finished_at: string | null; created_by: string | null; rules: string | null
+}
+export interface QualityRow { id: string; name: string; category: string; origin: string; report: QualityHead | null; outdated: boolean }
+export interface QualityFinding { code: string; group: string; severity: 'error' | 'warning' | 'info'; count: number; share: number | null; stored: number; fix: boolean; title: string; why: string; correction: string | null }
+export interface QualityDetail extends QualityHead {
+  dataset: string; origin: string; outdated: boolean; drafts_affected: number; history: QualityHead[]; previous: (QualityHead & { issues: Record<string, number> }) | null; correction: Job | null
+  summary: { issues: QualityFinding[]; categories: { category: string; count: number; named: number | null; typed: number | null; identified: number | null }[]; facts: { extent_share: number | null } } | null
 }
 export interface Metric { key: string; kind: 'observed' | 'calculated' | 'assumption' | 'hypothetical'; unit: string; value: number | null; label: string; text: string | null }
 export interface MetricRef { key: string; unit: string; label: string }
@@ -80,8 +92,8 @@ export interface Report {
   id: string; kind: string; title: string; locale: string; status: Job['status']; error: string | null; created_at: string; created_by: string | null; job_id: string | null; progress: number | null; step: string | null; summary: string[]; area: string | null
 }
 export interface ReportView {
-  title: string; workspace: string; area: string; area_size: string; generated: string; scenario: { name: string; version: number } | string | null; summary: string[]; w: Record<string, string>
-  sections: { title: string; question: string; method: string; method_version: string; run_id: string; metrics: { label: string; value: string; kind: string }[]; tables: { title: string; columns: { label: string; number: boolean }[]; rows: string[][] }[]; map: { svg: string; legend: [string, string][]; title: string } | null; assumptions: string[]; completeness: { label: string; share: string | number }[] }[]
+  title: string; workspace: string; area: string; area_size: string; generated: string; scenario: { name: string; version: number } | null; scenario_text: string | null; summary: string[]; w: Record<string, string>
+  sections: { title: string; question: string; method: string; method_version: string; run_id: string | null; charts: { title: string; rows: { label: string; text: string; share: number }[] }[]; metrics: { label: string; value: string; kind: string }[]; tables: { title: string; columns: { label: string; number: boolean }[]; rows: string[][] }[]; map: { svg: string; legend: [string, string][]; title: string } | null; assumptions: string[]; completeness: string[] }[]
   limitations: string[]; skipped: string[]; sources: { name: string; version: number; provider: string; date: string; license: string; url: string; attribution: string; objects: string; synthetic: boolean }[]
 }
 export interface Evidence {

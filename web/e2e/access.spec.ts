@@ -125,7 +125,7 @@ test('two people edit the same field: the second is told and keeps the text', as
   await expect(field).toHaveValue('My text')
   expect((await call<{ description: string }>(page, `/workspaces/${ws.id}`)).description).toBe('Their text')
   await save.click()
-  await expect(page.getByText(say('settings.saved'))).toBeVisible()
+  await expect(page.getByText(say('settings.saved'), { exact: true })).toBeVisible()
   await field.fill('My second text') // the form remembers what it has saved itself
   await save.click()
   await expect.poll(async () => (await call<{ description: string }>(page, `/workspaces/${ws.id}`)).description).toBe('My second text')

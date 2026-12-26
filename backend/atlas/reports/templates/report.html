@@ -20,13 +20,14 @@ table { width:100%; border-collapse:collapse; font-variant-numeric:tabular-nums 
 th, td { padding:7px 14px 7px 0; border-bottom:1px solid var(--rule); vertical-align:top } .n { text-align:right; white-space:nowrap }
 svg { width:100%; height:auto; display:block; border:1px solid var(--rule); border-radius:6px; margin-top:16px }
 .legend { display:flex; flex-wrap:wrap; gap:6px 18px; font-size:13px; margin-top:10px } .legend i { display:inline-block; width:13px; height:13px; border-radius:2px; margin-right:6px; vertical-align:-2px; border:1px solid #0001 }
+.bars { display:grid; grid-template-columns:minmax(90px,30%) 1fr auto; gap:6px 12px; align-items:center; font-size:13px; font-variant-numeric:tabular-nums } .bars i { display:block; height:11px; min-width:1px; background:var(--accent) }
 @media print { h2 { break-after:avoid } table, svg { break-inside:avoid } }
 </style>
 </head>
 <body><main>
 <h1>{{ title }}</h1>
 <p class="meta">{{ workspace }}. {{ w.area }}: {{ area }}, {{ area_size }}. {{ w.generated }}: {{ generated }}</p>
-{% if scenario %}<p class="note"><b>{{ w.scenario }}: {{ scenario.name }}, {{ w.version }} {{ scenario.version }}.</b> {{ w.hypothetical }}</p>{% endif %}
+{% if scenario %}<p class="note"><b>{{ w.scenario }}: {{ scenario_text }}.</b> {{ w.hypothetical }}</p>{% endif %}
 <ul class="summary">{% for s in summary %}<li>{{ s }}</li>{% endfor %}</ul>
 {% for s in sections %}
 <section>
@@ -35,6 +36,10 @@ svg { width:100%; height:auto; display:block; border:1px solid var(--rule); bord
 <div class="legend"><span class="small">{{ s.map.title }}</span>{% for c, l in s.map.legend %}<span><i style="background:{{ c }}"></i>{{ l }}</span>{% endfor %}</div>{% endif %}
 <h3>{{ w.indicator }}</h3>
 <table>{% for m in s.metrics %}<tr><td>{{ m.label }}{% if m.kind %} <span class="small">({{ m.kind }})</span>{% endif %}</td><td class="n">{{ m.value }}</td></tr>{% endfor %}</table>
+{% for c in s.charts %}
+<h3>{{ c.title }}</h3>
+<div class="bars">{% for r in c.rows %}<span>{{ r.label }}</span><span><i style="width:{{ r.share }}%"></i></span><span class="n">{{ r.text }}</span>{% endfor %}</div>
+{% endfor %}
 {% for t in s.tables %}
 <h3>{{ t.title }}</h3>
 <div class="scroll"><table><tr>{% for c in t.columns %}<th{% if c.number %} class="n"{% endif %}>{{ c.label }}</th>{% endfor %}</tr>

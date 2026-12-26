@@ -69,7 +69,7 @@ def _show(d: Dataset, versions: list[DatasetVersion], job: Job | None = None) ->
 def show_job(j: Job, who: str | None = None) -> dict:
     return {"id": str(j.id), "kind": j.kind, "status": j.status, "progress": j.progress, "step": j.step, "name": j.payload.get("name") or j.payload.get("goal"), "file_name": j.payload.get("file_name"),
             "result": j.result, "error_code": j.error_code, "error": j.error, "attempts": j.attempts, "created_at": iso(j.created_at), "started_at": iso(j.started_at), "finished_at": iso(j.finished_at),
-            "dataset_id": j.payload.get("dataset_id"), "user": who, "can_retry": j.status == "failed" and (j.kind != "import" or bool(j.payload.get("file_key")))}
+            "dataset_id": j.payload.get("dataset_id"), "user": who, "can_retry": j.status == "failed" and (j.kind == "demo" or (j.kind == "import" and bool(j.payload.get("file_key"))))}
 
 
 @router.get("/datasets")

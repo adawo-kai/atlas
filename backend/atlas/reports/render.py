@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 
 from .. import texts
 from ..models import AnalysisRun, Report, Workspace
-from . import build, svgmap
+from . import build, dataquality, svgmap
 
 HERE = Path(__file__).parent
 _env = Environment(loader=FileSystemLoader(HERE / "templates"), autoescape=select_autoescape(["html"]), trim_blocks=True, lstrip_blocks=True)
@@ -38,6 +38,38 @@ def cell_text(v, unit: str, lang: str, row_unit: str | None = None, signed: bool
     return texts.quantity(v, unit, lang, signed)
 
 
+# Shares worth seeing as bars: table and its columns. Tables whose rows are indicators are drawn by indicator instead.
+BARS = {"access_by_category": ("coverage_share",), "land_use": ("share",), "coverage_by_district": ("coverage_share",), "missing_by_category": ("share",), "district_profile": ("building_coverage", "green_share", "access_all_share")}
+SIDE_BY_SIDE = ("scenario_comparison", "plans_comparison", "area_comparison")
+MOST_BARS, MOST_CHARTS = 20, 4
+
+
+def _chart(title: str, rows: list[tuple[str, float]], lang: str) -> dict | None:
+    """Bars from zero. The longest is the full width and every bar has its figure beside it."""
+    top = max((v for _, v in rows), default=0)
+    if top <= 0 or len(rows) < 2:
+        return None
+    return {"title": title, "rows": [{"label": n, "text": texts.quantity(v, "pct", lang), "share": round(100 * v / top, 2)} for n, v in rows]}
+
+
+def charts(t: dict, lang: str) -> list[dict]:
+    name = lambda v: v["label"] if isinstance(v, dict) else str(v)  # noqa: E731
+    out = []
+    if t["key"] in BARS:
+        for i, c in enumerate(t["columns"]):
+            if c["key"] in BARS[t["key"]]:
+                rows = [(name(r[0]), r[i]) for r in t["rows"] if r[i] is not None and r[0] is not None]
+                out.append(_chart(c["label"], sorted(rows, key=lambda x: -x[1])[:MOST_BARS], lang))
+    elif t["key"] in SIDE_BY_SIDE:
+        sides = [i for i, c in enumerate(t["columns"]) if i and c["key"] not in ("difference", "change_pct")]
+        difference = next((i for i, c in enumerate(t["columns"]) if c["key"] == "difference"), None)
+        for r in t["rows"]:
+            # A comparison shows the indicators that a person would see change.
+            if r[0].get("unit") == "pct" and (difference is None or abs(r[difference] or 0) >= 0.05):
+                out.append(_chart(r[0]["label"], [(t["columns"][i]["label"], r[i]) for i in sides if r[i] is not None], lang))
+    return [x for x in out if x][:MOST_CHARTS]
+
+
 def view(db: Session, ws: Workspace, report: Report) -> dict:
     lang = report.locale
     c = report.content
@@ -57,19 +89,25 @@ def view(db: Session, ws: Workspace, report: Report) -> dict:
         sections.append({
             "title": texts.analysis(run.kind, lang)["title"], "question": texts.analysis(run.kind, lang)["question"], "method": texts.analysis(run.kind, lang)["method"], "method_version": run.method_version,
             "metrics": [{"label": m["label"], "value": texts.quantity(m["value"], m["unit"], lang), "kind": w.get(m["kind"], "")} for m in shown["metrics"]],
-            "tables": tables, "map": json.loads(drawn) if drawn else None, "assumptions": [a["text"] for a in shown["assumptions"]],
+            "charts": [x for t in shown["tables"] for x in charts(t, lang)], "tables": tables, "map": json.loads(drawn) if drawn else None, "assumptions": [a["text"] for a in shown["assumptions"]],
             "completeness": [f"{x['label']}: {texts.quantity(x['share'] * 100, 'pct', lang)}" for x in shown["completeness"]], "run_id": str(run.id),
         })
+    if "quality" in c:
+        sections.append(dataquality.section(c["quality"], lang))
     area_type = (report.params.get("area") or {}).get("type", "workspace")
     when = datetime.fromisoformat(c["generated_at"])
     return {
         "lang": lang, "w": w, "title": report.title, "workspace": c["workspace"], "area": c["area"] or (w["whole"] if area_type == "workspace" else w["drawn"]),
-        "area_size": texts.quantity(c["area_m2"], "m2", lang), "generated": when.strftime("%d.%m.%Y %H:%M UTC" if lang == "ru" else "%d %B %Y, %H:%M UTC"), "scenario": c["scenario"],
+        "area_size": texts.quantity(c["area_m2"], "m2", lang), "generated": when.strftime("%d.%m.%Y %H:%M UTC" if lang == "ru" else "%d %B %Y, %H:%M UTC"), "scenario": c["scenario"], "scenario_text": _plans(c["scenario"], w),
         "summary": [s["text"] for s in c["summary"]], "sections": sections, "limitations": c["limitations"],
         "skipped": [f"{texts.analysis(s['kind'], lang)['title']}: {s['message']}" for s in c["skipped"]],
         "sources": [{"name": s["name"], "version": s["version"], "provider": s["provider"] or "—", "date": s["observed_on"] or w["no_date"], "license": s["license"] or w["no_date"],
                      "url": s["url"] if re.match(r"^https?://", s["url"] or "") else None, "attribution": s["attribution"], "objects": texts.number(s["features_used"], lang), "synthetic": s["synthetic"]} for s in c["sources"]],
     }
+
+
+def _plans(s: dict | None, w: dict) -> str | None:
+    return s and "; ".join(f"{x['name']}, {w['version']} {x['version']}" for x in (s, s.get("other")) if x)
 
 
 def to_html(v: dict) -> str:
@@ -108,6 +146,12 @@ def to_csv(runs: list[AnalysisRun], lang: str) -> str:
                 name = r[0]["label"] if isinstance(r[0], dict) else r[0]
                 for v, col in list(zip(r, t["columns"], strict=True))[1:]:
                     w.writerow([cell(x) for x in (title, t["title"], name if name is not None else i, col["label"], v["label"] if isinstance(v, dict) else v, row_unit if col["unit"] == "value" else col["unit"])])
+    return "\ufeff" + out.getvalue()
+
+
+def quality_csv(rows: list[dict], lang: str) -> str:
+    out = io.StringIO()
+    csv.writer(out).writerows([cell(x) for x in row] for row in dataquality.table(rows, lang))
     return "\ufeff" + out.getvalue()
 
 

@@ -10,6 +10,7 @@ from ..ai.narrate import claims
 from ..analytics import registry
 from ..errors import AtlasError
 from ..models import AnalysisRun, Report, Scenario, ScenarioVersion, Workspace
+from . import dataquality
 
 KINDS = {  # report kind: analyses in order, params are merged with the report's own
     "city_overview": ["district_overview", "building_density", "land_use", "green_space", "accessibility"],
@@ -18,13 +19,17 @@ KINDS = {  # report kind: analyses in order, params are merged with the report's
     "mobility": ["network_check", "accessibility"],
     "green_space": ["green_space", "facility_coverage"],
     "building_density": ["building_density", "spatial_distribution"],
+    "districts": ["district_profile", "underserved"],
     "scenario": ["scenario_comparison"],
+    "plans": ["plans_comparison"],
+    "data_quality": [],  # made of checks and not of analyses, see dataquality.py
     "history": ["temporal_change"],
     "custom": [],
 }
 TITLES = {
     "city_overview": ("City overview", "Обзор города"), "district": ("District analysis", "Анализ района"), "facility_access": ("Access to services", "Доступность услуг"),
     "mobility": ("Walking network and access", "Пешеходная сеть и доступность"), "green_space": ("Green space", "Зелёные территории"), "building_density": ("Building density", "Плотность застройки"),
+    "districts": ("Comparison of districts", "Сравнение районов"), "plans": ("Two scenarios", "Два сценария"), "data_quality": ("Data quality", "Качество данных"),
     "scenario": ("Scenario comparison", "Сравнение сценария"), "history": ("Change over time", "Изменения во времени"), "custom": ("Analysis", "Анализ"),
 }
 
@@ -50,14 +55,24 @@ def validate(kind: str, params: dict) -> None:
         raise AtlasError("unknown_report", "There is no such report type", 422)
     if kind == "custom" and not params.get("run_ids"):
         raise AtlasError("report_runs_required", "Choose at least one finished analysis", 422)
-    if kind == "scenario" and not params.get("scenario_version_id"):
+    if kind in ("scenario", "plans") and not params.get("scenario_version_id"):
         raise AtlasError("scenario_required", "Choose a scenario", 422)
+    if kind == "plans" and params.get("other") in (None, params["scenario_version_id"]):
+        raise AtlasError("same_scenario", "Choose two different scenarios or versions", 422)
     for analysis in KINDS[kind]:
         registry.parse_params(analysis, step_params(kind, analysis, params))
 
 
 def build(db: Session, ws: Workspace, report: Report, on_progress=lambda step, pct: None) -> None:
     p, lang = report.params, report.locale
+    if report.kind == "data_quality":
+        checked = dataquality.build(db, ws, report, on_progress)
+        rows = checked["datasets"]
+        report.content = {"generated_at": datetime.now(UTC).isoformat(), "workspace": ws.name, "city": ws.city, "area": None, "area_m2": checked["area_m2"], "scenario": None, "run_ids": [], "skipped": [], "quality": rows,
+                          "summary": [{"text": x, "kind": "calculated", "run_id": None} for x in dataquality.summary(rows, lang)], "limitations": dataquality.limitations(lang),
+                          "sources": [{k: r[k] for k in ("dataset_id", "version_id", "name", "version", "observed_on", "provider", "license", "url", "attribution", "synthetic", "features_used")} for r in rows]}
+        report.status = "succeeded"
+        return
     runs: list[AnalysisRun] = []
     skipped = []
     if p.get("run_ids"):
@@ -88,7 +103,9 @@ def build(db: Session, ws: Workspace, report: Report, on_progress=lambda step, p
     if first.scenario_version_id:
         v = db.get(ScenarioVersion, first.scenario_version_id)
         s = db.get(Scenario, v.scenario_id)
-        scenario = {"name": s.name, "version": v.number, "description": s.description}
+        scenario = {"name": s.name, "version": v.number, "description": s.description, "other": None}
+        if report.kind == "plans" and (o := db.get(ScenarioVersion, uuid.UUID(p["other"]))):
+            scenario["other"] = {"name": db.get(Scenario, o.scenario_id).name, "version": o.number}
     sources, limits = {}, {}
     for r in runs:
         for s in r.sources:

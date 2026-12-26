@@ -18,11 +18,11 @@ function Paper({ v }: { v: ReportView }) {
     <article className="paper" data-testid="report">
       <section className="stack tight">
         <p className="muted">{[v.workspace, v.area, v.area_size, v.generated].filter(Boolean).join(' · ')}</p>
-        {v.scenario && <p className="note warning">{t('result.hypothetical')}</p>}
+        {v.scenario && <p className="note warning"><strong>{v.scenario_text}.</strong> {t('result.hypothetical')}</p>}
         {v.summary.length > 0 && <><h2>{t('report.summary')}</h2><ul className="bullets finding">{v.summary.map((x) => <li key={x}>{x}</li>)}</ul></>}
       </section>
       {v.sections.map((s) => (
-        <section key={s.run_id} className="stack">
+        <section key={s.run_id ?? s.title} className="stack">
           <div><h2>{s.title}</h2><p className="muted">{s.question}</p></div>
           {s.metrics.length > 0 && <div className="table"><table className="compact"><tbody>{s.metrics.map((m) => <tr key={m.label}><td>{m.label}</td><td className="right">{m.value}</td><td className="right muted small">{m.kind}</td></tr>)}</tbody></table></div>}
           {s.map && (
@@ -33,12 +33,13 @@ function Paper({ v }: { v: ReportView }) {
               <figcaption className="legend">{s.map.legend.map(([color, label]) => <span key={label}><i style={{ background: color }} />{label}</span>)}</figcaption>
             </figure>
           )}
+          {s.charts.map((c) => <figure key={c.title} className="stack tight"><figcaption><h3>{c.title}</h3></figcaption><ul className="bars">{c.rows.map((x) => <li key={x.label}><span>{x.label}</span><span className="num">{x.text}</span><div><i style={{ width: `${x.share}%` }} /></div></li>)}</ul></figure>)}
           {s.tables.map((x) => <div key={x.title} className="stack tight"><h3>{x.title}</h3><div className="table"><table className="compact"><thead><tr>{x.columns.map((c) => <th key={c.label} scope="col" className={c.number ? 'right' : ''}>{c.label}</th>)}</tr></thead><tbody>{x.rows.map((r, i) => <tr key={i}>{r.map((c, j) => <td key={j} className={x.columns[j].number ? 'right' : ''}>{c}</td>)}</tr>)}</tbody></table></div></div>)}
           <details><summary>{t('result.method')}</summary>
             <div className="stack tight"><p>{s.method}</p>
               {s.assumptions.length > 0 && <><h3>{t('result.assumptions')}</h3><ul className="bullets">{s.assumptions.map((a) => <li key={a}>{a}</li>)}</ul></>}
-              {s.completeness.length > 0 && <><h3>{t('result.completeness')}</h3><ul className="bullets">{s.completeness.map((c) => <li key={c.label}>{c.label}: {c.share}</li>)}</ul></>}
-              <Link className="link" href={`/w/${ws.id}/analyses/${s.run_id}`}>{t('overview.openResult')}</Link>
+              {s.completeness.length > 0 && <><h3>{t('result.completeness')}</h3><ul className="bullets">{s.completeness.map((c) => <li key={c}>{c}</li>)}</ul></>}
+              {s.run_id ? <Link className="link" href={`/w/${ws.id}/analyses/${s.run_id}`}>{t('overview.openResult')}</Link> : <Link className="link" href={`/w/${ws.id}/data?tab=quality`}>{t('quality.title')}</Link>}
             </div>
           </details>
         </section>
@@ -70,7 +71,7 @@ export function ReportPage() {
         {(r) => (
           <>
             <PageHead title={r.title} text={[t(`report.${r.kind}`), r.created_by, f.time(r.created_at)].filter(Boolean).join(' · ')}>
-              {r.view && <><Button tone="primary" icon="download" onClick={() => void save('pdf')}>PDF</Button><Menu label={t('report.formats')} text={t('report.formats')} align="right">{(close) => (['html', 'csv', 'geojson'] as const).map((x) => <button key={x} className="item" onClick={() => { close(); void save(x) }}>{t(`report.as_${x}`)}</button>)}</Menu></>}
+              {r.view && <><Button tone="primary" icon="download" onClick={() => void save('pdf')}>PDF</Button><Menu label={t('report.formats')} text={t('report.formats')} align="right">{(close) => (r.kind === 'data_quality' ? (['html', 'csv'] as const) : (['html', 'csv', 'geojson'] as const)).map((x) => <button key={x} className="item" onClick={() => { close(); void save(x) }}>{t(`report.as_${x}`)}</button>)}</Menu></>}
               {can('report.write') && <Menu label={t('common.more')} icon="more" align="right">{(close) => <><button className="item" onClick={() => { close(); setOpen('rename') }}>{t('scenario.rename')}</button><button className="item down" onClick={() => { close(); setOpen('delete') }}>{t('report.delete')}</button></>}</Menu>}
             </PageHead>
             {(r.status === 'queued' || r.status === 'running') && <div className="panel stack" role="status"><h2>{t('report.building')}</h2><Progress value={r.progress ?? 5} label={t('status.running')} /><p className="muted">{r.step && t.has(`analysis.${r.step}`) ? t(`analysis.${r.step}`) : t('report.buildingText')}</p></div>}

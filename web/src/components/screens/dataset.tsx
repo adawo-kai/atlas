@@ -1,5 +1,6 @@
 'use client'
 import { useTranslations } from 'next-intl'
+import Link from 'next/link'
 import { useParams, useRouter } from 'next/navigation'
 import { useState, type FormEvent } from 'react'
 import { api, download, query } from '@/lib/api'
@@ -85,6 +86,7 @@ export function DatasetPage() {
             <>
               <PageHead title={d.name} text={d.description}>
                 {d.active_version_id && <Button icon="download" onClick={() => void download(`/workspaces/${ws.id}/datasets/${id}/export`, 'atlas.geojson').catch((e) => say(text(e), true))}>GeoJSON</Button>}
+                {d.active_version_id && <Link className="btn" href={`/w/${ws.id}/data?tab=quality`}>{t('quality.title')}</Link>}
                 {can('data.edit') && <Button icon="pen" onClick={() => setOpen('edit')}>{t('common.edit')}</Button>}
                 {can('data.edit') && d.origin !== 'manual' && <Button tone="primary" onClick={() => setOpen('version')}>{t('data.addVersion')}</Button>}
               </PageHead>
@@ -110,6 +112,7 @@ export function DatasetPage() {
                       <li key={v.id} className="stack tight">
                         <div className="row between"><strong>{t('data.versionN', { n: v.number })}{v.observed_on && `, ${f.day(v.observed_on)}`}</strong>{v.active ? <Pill tone="positive">{t('data.inUse')}</Pill> : can('data.edit') && <button className="link" disabled={activate.isPending} onClick={() => activate.mutate(v.id, { onError: (e) => say(text(e), true) })}>{t('data.use')}</button>}</div>
                         <p className="small muted">{[t('data.objects', { n: v.feature_count }), v.rejected_count && t('data.rejectedN', { n: v.rejected_count }), v.repaired_count && t('data.repairedN', { n: v.repaired_count }), v.source_srid && `EPSG:${v.source_srid}`, v.file_name, t('data.importedOn', { date: f.time(v.created_at) })].filter(Boolean).join(' · ')}</p>
+                        {v.corrections && <p className="small muted">{t('quality.madeFrom', { n: d.versions.find((x) => x.id === v.made_from)?.number ?? 0 })} {[v.corrections.removed && t('quality.removedN', { n: v.corrections.removed }), v.corrections.moved && t('quality.movedN', { n: v.corrections.moved }), v.corrections.renamed && t('quality.renamedN', { n: v.corrections.renamed })].filter(Boolean).join(', ')}</p>}
                         {v.file_sha256 && <p className="mono muted clip" title={v.file_sha256}>SHA-256 {v.file_sha256}</p>}
                       </li>
                     ))}

@@ -94,7 +94,7 @@ def check(db: Session, ws: Workspace, report: QualityReport, progress=lambda ste
     shapes = db.execute(text("select GeometryType(geom), count(*) from features where version_id = :v group by 1 order by 2 desc"), args).all()
     kinds = db.execute(text("select category, count(*), count(name), count(*) filter (where kind is not null), count(source_ref) from features where version_id = :v group by 1 order by 2 desc"), args).all()
     share = lambda n, of: round(100 * n / of, 1) if of else None  # noqa: E731
-    cover = db.scalar(text(f"select ST_Area(ST_Intersection(ST_SetSRID(ST_Extent(geom)::geometry, 4326), {_EXTENT})) / nullif(ST_Area({_EXTENT}), 0) from features where version_id = :v and not ST_IsEmpty(geom)"),
+    cover = db.scalar(text(f"select ST_Area(ST_Intersection(ST_SetSRID(ST_Extent(geom)::geometry, 4326), {_EXTENT})) / nullif(ST_Area({_EXTENT}), 0) from features where version_id = :v and ST_Intersects(geom, {_EXTENT})"),
                       args) if total else None
     report.summary = {
         "issues": [{"code": c, "group": GROUPS[c][0], "severity": GROUPS[c][1], "count": n, "share": share(n, total) if c in SQL else None, "stored": min(n, KEEP) if c in SQL else 0, "fix": c in FIXES and ds.origin == "imported"}

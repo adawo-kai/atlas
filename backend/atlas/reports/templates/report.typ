@@ -26,7 +26,7 @@
 #v(2pt)
 #small[#d.workspace. #w.area: #d.area, #d.area_size. #w.generated: #d.generated]
 #if d.scenario != none {
-  block(fill: rgb("#fffbeb"), inset: 9pt, radius: 4pt, width: 100%, text(fill: rgb("#92400e"))[*#w.scenario: #d.scenario.name, #w.version #str(d.scenario.version).* #w.hypothetical])
+  block(fill: rgb("#fffbeb"), inset: 9pt, radius: 4pt, width: 100%, text(fill: rgb("#92400e"))[*#w.scenario: #d.scenario_text.* #w.hypothetical])
 }
 #v(6pt)
 #for s in d.summary { block(above: 0pt, below: 0pt, width: 100%, inset: (y: 6pt), stroke: (top: 0.5pt + rule), text(11pt, s)) }
@@ -45,6 +45,13 @@
   }
   heading(level: 2, w.indicator)
   rows-table((false, true), none, s.metrics.map(m => (if m.kind != "" { m.label + " (" + m.kind + ")" } else { m.label }, m.value)))
+  for c in s.charts {
+    block(breakable: false, above: 14pt, {
+      block(below: 6pt, text(9.5pt, weight: 600, c.title))
+      grid(columns: (32%, 1fr, auto), column-gutter: 8pt, row-gutter: 5pt, align: (left + horizon, left + horizon, right + horizon),
+        ..c.rows.map(r => (small(r.label), rect(width: calc.max(r.share, 0.4) * 1%, height: 7pt, fill: rgb("#1b6c80")), text(8.2pt, r.text))).flatten())
+    })
+  }
   for t in s.tables {
     heading(level: 2, t.title)
     rows-table(t.columns.map(c => c.number), t.columns.map(c => c.label), t.rows)

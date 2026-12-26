@@ -39,6 +39,7 @@ class NewReport(Body):
     from_version: uuid.UUID | None = None
     to_version: uuid.UUID | None = None
     scenario_version_id: uuid.UUID | None = None
+    other: uuid.UUID | None = None  # the second scenario version, for the report about two
     run_ids: Annotated[list[uuid.UUID], Field(max_length=12)] | None = None
 
 
@@ -153,6 +154,7 @@ def new_report(body: NewReport, ctx: WS("report.write")):
     params = body.model_dump(mode="json", exclude={"kind", "title", "locale"}, exclude_none=True)
     build.validate(body.kind, params)
     _scenario_of(ctx, body.scenario_version_id)
+    _scenario_of(ctx, body.other)
     place = ctx.workspace.name
     if body.area:
         place = resolve_area(ctx.db, ctx.workspace, params["area"]).name or place
@@ -203,6 +205,10 @@ def export_report(report_id: uuid.UUID, fmt: Literal["pdf", "html", "csv", "geoj
     r = _ready(ctx, report_id)
     name = f"atlas-report-{r.created_at:%Y-%m-%d}-{str(r.id)[:8]}.{fmt}"
     ctx.audit("report.exported", r, name=r.title, format=fmt)
+    if r.kind == "data_quality" and fmt in ("csv", "geojson"):
+        if fmt == "geojson":
+            raise AtlasError("report_without_map", "This report has no map. The objects are listed in the Data Quality Center", 422)
+        return _download(render.quality_csv(r.content["quality"], r.locale), "text/csv; charset=utf-8", name)
     if fmt == "csv":
         return _download(render.to_csv(build.load_runs(ctx.db, r), r.locale), "text/csv; charset=utf-8", name)
     if fmt == "geojson":
