@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 from ..errors import AtlasError
 from ..geo.effective import load_state, resolve_area, sources_of, stale_targets
 from ..models import AnalysisRun, Workspace
-from . import change, mobility, urban
+from . import change, districts, mobility, urban
 from .core import Env, Params
 
 
@@ -29,13 +29,17 @@ ANALYSES = {a.kind: a for a in (
     Analysis("land_use", "urban", urban.PlainParams, urban.land_use),
     Analysis("spatial_distribution", "urban", urban.DistributionParams, urban.spatial_distribution),
     Analysis("area_comparison", "urban", change.AreasParams, change.area_comparison),
+    Analysis("district_profile", "urban", districts.ProfileParams, districts.district_profile),
     Analysis("green_space", "environment", urban.GreenParams, urban.green_space),
     Analysis("facility_coverage", "mobility", mobility.CoverageParams, mobility.facility_coverage, version="1.1"),
     Analysis("accessibility", "mobility", mobility.AccessParams, mobility.accessibility),
+    Analysis("underserved", "mobility", districts.UnderservedParams, districts.underserved),
+    Analysis("detour", "mobility", districts.DetourParams, districts.detour),
     Analysis("catchment", "mobility", mobility.CatchmentParams, mobility.catchment),
     Analysis("route", "mobility", mobility.RouteParams, mobility.route),
     Analysis("network_check", "mobility", Params, mobility.network_check),
     Analysis("scenario_comparison", "scenario", change.ScenarioParams, change.scenario_comparison),
+    Analysis("plans_comparison", "scenario", change.PlansParams, change.plans_comparison),
     Analysis("temporal_change", "history", change.TemporalParams, change.temporal_change),
 )}
 

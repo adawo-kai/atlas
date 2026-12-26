@@ -7,8 +7,8 @@ from pydantic import Field
 from sqlalchemy import select, text
 
 from ..errors import AtlasError, not_found
-from ..geo.effective import State, resolve_area
-from ..models import Dataset, DatasetVersion
+from ..geo.effective import State, load_state, resolve_area
+from ..models import Dataset, DatasetVersion, Scenario
 from . import core, mobility, urban
 from .core import (
     AREA,
@@ -132,6 +132,33 @@ def scenario_comparison(env: Env, p: ScenarioParams) -> None:
     if after_state.scenario_version is None:
         raise AtlasError("scenario_required", "Choose a scenario to compare", 422)
     before_state = State(env.ws, after_state.versions, None, after_state.dataset_filter, after_state.used)
+    _compare(env, p, before_state, "scenario_comparison", "before", "after")
+    kinds = env.db.execute(text("select op, category, count(*) from scenario_changes where version_id = :v group by 1, 2 order by 1, 2"),
+                           {"v": after_state.scenario_version.id}).all()
+    if not kinds:
+        env.limit("scenario_empty")
+    env.table("changes", [("op", "op"), ("category", "category"), ("objects", "count")], [list(k) for k in kinds])
+
+
+class PlansParams(ScenarioParams):
+    other: uuid.UUID = Field(description="Version of the scenario to compare with")
+
+
+def plans_comparison(env: Env, p: PlansParams) -> None:
+    """Two scenarios against each other: the same calculations on both."""
+    if env.state.scenario_version is None:
+        raise AtlasError("scenario_required", "Choose a scenario to compare", 422)
+    if p.other == env.state.scenario_version.id:
+        raise AtlasError("same_scenario", "Choose two different scenarios or versions", 422)
+    other = load_state(env.db, env.ws, p.other, p.datasets)
+    if other.versions != env.state.versions:
+        env.limit("different_data")
+    names = [f"{env.db.get(Scenario, v.scenario_id).name[:80]}, {v.number}" for v in (other.scenario_version, env.state.scenario_version)]
+    _compare(env, p, other, "plans_comparison", *names)
+
+
+def _compare(env: Env, p: ScenarioParams, before_state: State, table: str, first: str, second: str) -> None:
+    after_state = env.state
     before, after = _sub(env, before_state), _sub(env, after_state)
     m0, a0, g0 = core_metrics(before, p.categories, p.minutes, p.speed_kmh)
     m1, a1, g1 = core_metrics(after, p.categories, p.minutes, p.speed_kmh)
@@ -146,15 +173,9 @@ def scenario_comparison(env: Env, p: ScenarioParams) -> None:
     for c in dict.fromkeys([*a0, *a1]):
         rows.append(_delta({"key": f"access:{c}", "unit": "pct"}, a0.get(c, [None] * 3)[2], a1.get(c, [None] * 3)[2]))
     changed = sum(1 for r in rows if r[3] not in (None, 0))
-    env.table("scenario_comparison", [("metric", "metric"), ("before", "value"), ("after", "value"), ("difference", "value"), ("change_pct", "pct")], rows)
+    env.table(table, [("metric", "metric"), (first, "value"), (second, "value"), ("difference", "value"), ("change_pct", "pct")], rows)
     env.metric("metrics_changed", changed, "count")
     env.metric("metrics_unchanged", sum(1 for r in rows if r[3] == 0), "count")
-
-    kinds = env.db.execute(text("select op, category, count(*) from scenario_changes where version_id = :v group by 1, 2 order by 1, 2"),
-                           {"v": after_state.scenario_version.id}).all()
-    if not kinds:
-        env.limit("scenario_empty")
-    env.table("changes", [("op", "op"), ("category", "category"), ("objects", "count")], [list(k) for k in kinds])
 
     # Difference map: the same cells in both states, value = change in the mean number of facility types within reach.
     # The buildings are the origins, so cells whose buildings changed are compared through their averages.

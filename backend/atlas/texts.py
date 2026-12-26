@@ -63,6 +63,15 @@ METRICS = {
     "objects_same": ("Unchanged", "Без изменений"), "mapped_area_before": ("Mapped area, earlier", "Площадь на карте, раньше"),
     "mapped_area_after": ("Mapped area, later", "Площадь на карте, позже"), "disconnected_paths": ("Disconnected paths", "Оторванные дорожки"),
     "access_difference": ("Change in service types within reach", "Изменение числа доступных видов услуг"), "land_use": ("Land use", "Использование территории"),
+    "districts_compared": ("Districts compared", "Сравнено районов"),
+    "district_building_coverage_min": ("Built-up share, lowest district", "Доля застройки, наименьшая среди районов"), "district_building_coverage_max": ("Built-up share, highest district", "Доля застройки, наибольшая среди районов"),
+    "district_green_share_min": ("Green share, lowest district", "Доля зелени, наименьшая среди районов"), "district_green_share_max": ("Green share, highest district", "Доля зелени, наибольшая среди районов"),
+    "district_access_all_share_min": ("Reach every service type, lowest district", "Доступны все виды услуг, наименьшая доля среди районов"), "district_access_all_share_max": ("Reach every service type, highest district", "Доступны все виды услуг, наибольшая доля среди районов"),
+    "buildings_underserved": ("Underserved buildings", "Зданий с недостаточной доступностью"), "cells_underserved": ("Underserved cells", "Ячеек с недостаточной доступностью"), "underserved_share": ("Underserved share", "Доля с недостаточной доступностью"),
+    "missing_at_least": ("Service types out of reach, at least", "Недоступных видов услуг, не меньше"), "underserved_zones": ("Underserved zones", "Зон с недостаточной доступностью"),
+    "coverage_straight": ("Within reach in a straight line", "В доступности по прямой"), "coverage_network": ("Within reach along streets", "В доступности по улицам"),
+    "buildings_only_straight": ("Buildings near on the map but far on foot", "Зданий, которые близко только по прямой"), "cells_only_straight": ("Cells near on the map but far on foot", "Ячеек, которые близко только по прямой"),
+    "only_straight_share": ("Near on the map but far on foot", "Близко по прямой, далеко пешком"), "detour_median": ("Median detour factor", "Медианный коэффициент обхода"), "detour_p90": ("Detour factor, worst tenth starts at", "Коэффициент обхода, худшая десятая часть от"),
 }
 TABLES = {
     "land_use": ("Land use", "Использование территории"), "largest_green": ("Largest green areas", "Крупнейшие зелёные территории"),
@@ -70,6 +79,8 @@ TABLES = {
     "coverage_by_district": ("Share within reach by district", "Доля в доступности по районам"),
     "area_comparison": ("Areas side by side", "Территории рядом"), "scenario_comparison": ("Baseline and scenario", "Сейчас и по сценарию"),
     "changes": ("Changes in the scenario", "Изменения в сценарии"), "versions": ("Compared data", "Сравниваемые данные"),
+    "plans_comparison": ("Two scenarios side by side", "Два сценария рядом"), "district_profile": ("Districts side by side", "Районы рядом"),
+    "underserved_zones": ("Zones, the largest first", "Зоны, начиная с крупнейшей"), "missing_by_category": ("Out of reach by type of service", "Вне доступности по видам услуг"),
 }
 COLUMNS = {
     "land_use": ("Use", "Использование"), "objects": ("Objects", "Объектов"), "area": ("Area", "Площадь"), "share": ("Share of the area", "Доля территории"),
@@ -78,6 +89,9 @@ COLUMNS = {
     "minutes": ("Time", "Время"), "distance": ("Distance", "Расстояние"), "buildings": ("Buildings", "Зданий"), "metric": ("Indicator", "Показатель"),
     "before": ("Baseline", "Сейчас"), "after": ("Scenario", "Сценарий"), "difference": ("Difference", "Разница"), "change_pct": ("Change", "Изменение"),
     "op": ("Action", "Действие"), "version": ("Version", "Версия"), "observed_on": ("Date of data", "Дата данных"),
+    "building_coverage": ("Built-up share", "Доля застройки"), "green_share": ("Green share", "Доля зелени"), "access_all_share": ("Every service type", "Все виды услуг"),
+    "zone": ("Zone", "Зона"), "place": ("District", "Район"), "cells": ("Cells", "Ячеек"), "missing_most": ("Missing most", "Чаще всего нет"), "missing_share": ("Of the zone without it", "Без неё в зоне"),
+    **{f"access_{c}": (f"Within reach: {CATEGORIES[c][0].lower()}", f"В доступности: {CATEGORIES[c][1].lower()}") for c in ("school", "healthcare", "park", "public_facility", "transit_stop", "public_space")},
 }
 VALUES = {
     "clustered": ("Clustered", "Сгруппированы"), "dispersed": ("Evenly spread", "Разнесены равномерно"), "random": ("No significant pattern", "Значимой закономерности нет"),
@@ -121,6 +135,18 @@ ANALYSES = {  # title, what it answers, method
     "temporal_change": (("Change over time", "Изменения во времени"), ("What differs between two dated versions of a dataset", "Чем отличаются две датированные версии набора данных"),
         ("Objects are matched by their id in the source. Unmatched pairs that overlap by half or more are treated as the same object drawn again.",
          "Объекты сопоставляются по номеру в источнике. Пары без совпадения номера, которые перекрываются наполовину и больше, считаются одним перерисованным объектом.")),
+    "district_profile": (("District profile", "Профиль районов"), ("How the districts of the city differ", "Чем отличаются районы города"),
+        ("Every named district is cut to the area and measured with the same rules: merged outlines of buildings and greenery divided by the size of the district, and the share of its buildings that reach each kind of service on foot. Built-up share is not population density.",
+         "Каждый район с названием обрезается по территории и измеряется по одним правилам: объединённые контуры зданий и зелени делятся на площадь района, и считается доля его зданий, откуда пешком доступен каждый вид услуг. Доля застройки не равна плотности населения.")),
+    "underserved": (("Underserved places", "Недостаточная доступность"), ("Where people walk too far to several services at once", "Где далеко идти сразу до нескольких видов услуг"),
+        ("A building is underserved when at least the chosen number of kinds of services is out of reach along the pedestrian network. Neighbouring cells where at least half of the buildings are underserved are joined into zones, ranked by the number of such buildings.",
+         "Здание попадает в расчёт, если по пешеходной сети недоступно хотя бы выбранное число видов услуг. Соседние ячейки, где таких зданий не меньше половины, объединяются в зоны; зоны упорядочены по числу таких зданий.")),
+    "detour": (("Straight line and real walk", "По прямой и пешком"), ("How much a straight line overstates access", "Насколько расстояние по прямой завышает доступность"),
+        ("For every building, the distance to the nearest facility is measured twice: in a straight line and along the pedestrian network. The detour factor is their ratio for buildings farther than 50 m from the facility. The map shows the share of buildings that are within the threshold only in a straight line.",
+         "Для каждого здания расстояние до ближайшего объекта измеряется дважды: по прямой и по пешеходной сети. Коэффициент обхода — их отношение для зданий дальше 50 м от объекта. На карте доля зданий, которые попадают в порог только по прямой.")),
+    "plans_comparison": (("Two scenarios", "Два сценария"), ("How two scenarios differ in the same indicators", "Чем два сценария отличаются по одним показателям"),
+        ("The same calculations run on both scenarios with the same parameters. The difference is the second minus the first. The map shows cells where the number of kinds of services within reach differs.",
+         "Одни и те же расчёты с одними параметрами выполняются для обоих сценариев. Разница равна второму минус первый. На карте ячейки, где число доступных видов услуг отличается.")),
 }
 LIMITATIONS = {
     "footprint_not_population": ("Building density says nothing about how many people live or work there.", "Плотность застройки не говорит о том, сколько людей там живёт или работает."),
@@ -153,11 +179,15 @@ LIMITATIONS = {
     "scenario_empty": ("The scenario has no changes yet.", "В сценарии пока нет изменений."),
     "change_is_in_data": ("This is change in the data. An added outline may be a new building or an old one that was mapped later.", "Это изменения в данных. Добавленный контур может быть новым зданием или старым, которое отметили позже."),
     "map_truncated": ("The map shows the first {n} changes; the figures cover all of them.", "На карте показаны первые {n} изменений; в подсчётах учтены все."),
+    "districts_cut": ("Only the {n} largest of {total} districts are shown.", "Показаны {n} крупнейших районов из {total}."),
+    "different_data": ("The two scenarios were saved on different versions of the data, so a part of the difference may come from the data.", "Сценарии сохранены на разных версиях данных, поэтому часть разницы может идти от данных."),
 }
 ASSUMPTIONS = {"walking_speed": ("Walking speed {kmh} km/h on every street", "Скорость ходьбы {kmh} км/ч на всех улицах")}
 COMPLETENESS = {
     "building_levels": ("Footprint area with known storeys", "Площадь зданий с известной этажностью"), "land_use_classified": ("Area with a mapped use", "Территория с указанным использованием"),
     "network_connected": ("Network in one connected part", "Сеть в одной связной части"),
+    "underserved_rule": ("A building is called underserved when at least {n} of {total} kinds of services are out of reach. This rule is a setting, not a planning norm.", "Здание считается зданием с недостаточной доступностью, если недоступны хотя бы {n} из {total} видов услуг. Это настройка расчёта, а не градостроительная норма."),
+    "districts_cover": ("Area covered by the districts", "Территория, покрытая районами"),
 }
 BLOCKS = {"buildings": ("building density", "плотность застройки"), "green": ("green space", "зелёные территории"), "land_use": ("land use", "использование территории"), "access": ("walking access", "пешая доступность")}
 UNITS = {"m2": ("m²", "м²"), "ha": ("ha", "га"), "km2": ("km²", "км²"), "m": ("m", "м"), "km": ("km", "км"), "min": ("min", "мин"), "pct": ("%", "%"), "per_ha": ("per ha", "на га"), "per_km2": ("per km²", "на км²"), "pp": ("pp", "п. п.")}

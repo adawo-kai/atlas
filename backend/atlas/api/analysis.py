@@ -75,7 +75,7 @@ def start(body: NewRun, ctx: WS("analysis.run")):
     ratelimit.hit("analysis", str(ctx.org.id))
     parsed = registry.parse_params(body.kind, body.params)
     _scenario_of(ctx, body.scenario_version_id)
-    if body.kind == "scenario_comparison" and not body.scenario_version_id:
+    if body.kind in ("scenario_comparison", "plans_comparison") and not body.scenario_version_id:
         raise AtlasError("scenario_required", "Choose a scenario", 422)
     clean = parsed.model_dump(mode="json")
     for area in clean.get("areas") or [clean.get("area")]:

@@ -87,8 +87,27 @@ def claims(run: AnalysisRun, lang: str, place: str | None = None) -> list[dict]:
             f"Длина пешеходной сети {q('network_length')}, в одной связной части {q('network_connected_share')}.", "network_length", "network_connected_share")
     if k == "area_comparison":
         out += _areas(run, t["area_comparison"], lang)
-    if k == "scenario_comparison":
-        rows = [r for r in t["scenario_comparison"] if r[3]]
+    if k == "district_profile":
+        out += _districts(run, lang)
+    if k == "underserved":
+        noun = "buildings" if "buildings_total" in m else "cells"
+        need = int(m["missing_at_least"]["value"])
+        add(f"{q(f'{noun}_underserved')} {noun} ({q('underserved_share')}) cannot reach at least {need} kinds of services within {q('threshold_time')} on foot.",
+            f"{'Зданий' if noun == 'buildings' else 'Ячеек'}, откуда за {q('threshold_time')} пешком недоступны хотя бы {need} вида услуг: {q(f'{noun}_underserved')} ({q('underserved_share')}).", f"{noun}_underserved", "underserved_share", "threshold_time")
+        if zones := t.get("underserved_zones"):
+            z = zones[0]
+            place = f" ({z[1]})" if z[1] else ""
+            add(f"The largest of {q('underserved_zones')} zones{place} holds {quantity(z[2], 'count', lang)} {noun}; missing most there: {category(z[4], lang).lower()}.",
+                f"Самая большая зона из {q('underserved_zones')}{place}: {quantity(z[2], 'count', lang)} {'зданий' if noun == 'buildings' else 'ячеек'}; чаще всего там не хватает: {category(z[4], lang).lower()}.", "underserved_zones")
+    if k == "detour":
+        noun = "buildings" if "buildings_total" in m else "cells"
+        add(f"In a straight line {q('coverage_straight')} of {noun} are within reach of {cat()}, along streets only {q('coverage_network')}.",
+            f"{cat().capitalize()}: по прямой в доступности {q('coverage_straight')} {'зданий' if noun == 'buildings' else 'ячеек'}, по улицам {q('coverage_network')}.", "coverage_straight", "coverage_network")
+        if "detour_median" in m:
+            r = number(m["detour_median"]["value"], lang, 2)
+            add(f"The walk is typically {r} times as long as the straight line.", f"Путь пешком обычно длиннее прямой в {r} раза.", "detour_median")
+    if k in ("scenario_comparison", "plans_comparison"):
+        rows = [r for r in t[k] if r[3]]
         for r in sorted(rows, key=lambda r: -abs(r[4] or r[3]))[:6]:
             unit = r[0]["unit"]
             name = metric(r[0]["key"], lang, r[0].get("params"))
@@ -96,7 +115,8 @@ def claims(run: AnalysisRun, lang: str, place: str | None = None) -> list[dict]:
             out.append({"text": f"{name}: {quantity(r[1], unit, lang)} → {quantity(r[2], unit, lang)} ({diff}).", "kind": "hypothetical", "metrics": [r[0]["key"]], "run_id": str(run.id)})
         add(f"{q('metrics_unchanged')} indicators stay the same.", f"Без изменений остались показатели: {q('metrics_unchanged')}.", "metrics_unchanged", kind="hypothetical")
         if not rows:
-            out.insert(0, {"text": "Сценарий не изменил ни один из показателей." if ru else "The scenario changes none of the indicators.", "kind": "hypothetical", "metrics": ["metrics_changed"], "run_id": str(run.id)})
+            out.insert(0, {"text": ("Сценарий не изменил ни один из показателей." if ru else "The scenario changes none of the indicators.") if k == "scenario_comparison" else
+                           ("По этим показателям сценарии не отличаются." if ru else "The two scenarios do not differ in these indicators."), "kind": "hypothetical", "metrics": ["metrics_changed"], "run_id": str(run.id)})
     if k == "temporal_change":
         v = t["versions"]
         add(f"Between {v[0][1]} and {v[1][1]}: {q('objects_added')} outlines added, {q('objects_removed')} removed, {q('objects_reshaped')} reshaped, {q('objects_same')} unchanged.",
@@ -104,6 +124,21 @@ def claims(run: AnalysisRun, lang: str, place: str | None = None) -> list[dict]:
             "objects_added", "objects_removed", "objects_reshaped", "objects_same")
         add(f"The mapped area went from {q('mapped_area_before')} to {q('mapped_area_after')}.", f"Площадь на карте: была {q('mapped_area_before')}, стала {q('mapped_area_after')}.",
             "mapped_area_before", "mapped_area_after")
+    return out
+
+
+def _districts(run: AnalysisRun, lang: str) -> list[dict]:
+    table = next(t for t in run.result["tables"] if t["key"] == "district_profile")
+    at = {c["key"]: i for i, c in enumerate(table["columns"])}
+    out = []
+    for key in ("building_coverage", "green_share", "access_all_share"):
+        rows = sorted((r for r in table["rows"] if key in at and r[at[key]] is not None), key=lambda r: r[at[key]])
+        if len(rows) < 2:
+            continue
+        low, high = ((r[0], quantity(r[at[key]], "pct", lang)) for r in (rows[0], rows[-1]))
+        name = metric(key, lang)
+        text = f"{name}: больше всего {high[1]} ({high[0]}), меньше всего {low[1]} ({low[0]})." if lang == "ru" else f"{name}: highest {high[1]} ({high[0]}), lowest {low[1]} ({low[0]})."
+        out.append({"text": text, "kind": "hypothetical" if run.scenario_version_id else "calculated", "metrics": [f"district_{key}_max", f"district_{key}_min"], "run_id": str(run.id)})
     return out
 
 

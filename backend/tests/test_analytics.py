@@ -1,5 +1,6 @@
 """Results on the synthetic city are compared with numbers worked out by hand."""
 import math
+import uuid
 from datetime import UTC, date, datetime
 
 import pytest
@@ -182,3 +183,80 @@ def test_coverage_by_district_adds_up(db, city):
     assert [r[0] for r in rows] == ["East", "West"]  # the park stands in the west, so the east comes first
     assert sum(r[1] for r in rows) == total["buildings_total"] and sum(r[2] for r in rows) == total["buildings_uncovered"]
     assert rows[0][3] < rows[1][3]
+
+
+def table(out, key):
+    t = next(t for t in out["result"]["tables"] if t["key"] == key)
+    return [dict(zip([c["key"] for c in t["columns"]], r)) for r in t["rows"]]
+
+
+def test_district_profile(db, city):
+    out = execute(db, city, "district_profile", {"minutes": 5})
+    rows = {r["name"]: r for r in table(out, "district_profile")}
+    assert set(rows) == {"West", "East"}
+    # West: 49 houses of 400 m2 and a park of 1 ha on 50 ha. East: 50 houses and no park.
+    assert rows["West"]["buildings"] == 49 and rows["West"]["building_coverage"] == pytest.approx(49 * 400 / 500_000 * 100, rel=1e-3)
+    assert rows["West"]["green_share"] == pytest.approx(2, rel=1e-3) and rows["East"]["green_share"] == 0
+    assert rows["West"]["access_park"] > rows["East"]["access_park"]
+    one = execute(db, city, "area_comparison", {"minutes": 5, "categories": ["school", "park"], "areas": [{"type": "feature", "id": str(i)} for i in db.scalars(select(Feature.id).join(Feature.__table__.metadata.tables["dataset_versions"]).join(Feature.__table__.metadata.tables["datasets"], Feature.__table__.metadata.tables["datasets"].c.active_version_id == Feature.version_id).where(Feature.__table__.metadata.tables["datasets"].c.workspace_id == city.id, Feature.name.in_(("West", "East"))).order_by(Feature.name))]})
+    same = {r["metric"]["key"]: r for r in table(one, "area_comparison")}
+    both = execute(db, city, "district_profile", {"minutes": 5, "categories": ["school", "park"]})
+    for r in table(both, "district_profile"):  # two ways of the program to the same numbers
+        assert r["access_all_share"] == pytest.approx(same["access_all_share"][r["name"]], abs=0.01) and r["building_coverage"] == pytest.approx(same["building_coverage"][r["name"]], rel=1e-6)
+
+
+def test_underserved(db, city):
+    p = {"categories": ["school", "park"], "minutes": 5}
+    both, one = execute(db, city, "underserved", p | {"missing": 2}), execute(db, city, "underserved", p | {"missing": 1})
+    n2, n1 = ({m["key"]: m["value"] for m in x["result"]["metrics"]} for x in (both, one))
+    assert 0 < n2["buildings_underserved"] < n1["buildings_underserved"] <= 99
+    school, _ = values(db, city, "facility_coverage", {"category": "school", "minutes": 5})
+    park, _ = values(db, city, "facility_coverage", {"category": "park", "minutes": 5})
+    missing = {r["category"]: r["buildings"] for r in table(both, "missing_by_category")}
+    assert missing == {"school": school["buildings_uncovered"], "park": park["buildings_uncovered"]}
+    assert n1["buildings_underserved"] + n2["buildings_underserved"] == sum(missing.values())  # either + both
+    zones = table(one, "underserved_zones")
+    assert zones and zones == sorted(zones, key=lambda z: -z["buildings"]) and {z["place"] for z in zones} <= {"West", "East"}
+    with pytest.raises(AtlasError):
+        execute(db, city, "underserved", p | {"missing": 3})
+
+
+def test_detour(db, city):
+    v, out = values(db, city, "detour", {"category": "school", "minutes": 5})
+    line, _ = values(db, city, "facility_coverage", {"category": "school", "mode": "straight", "distance_m": 400})
+    walk, _ = values(db, city, "facility_coverage", {"category": "school", "minutes": 5})
+    assert v["coverage_straight"] == pytest.approx(line["coverage_share"]) and v["coverage_network"] == pytest.approx(walk["coverage_share"])
+    assert v["buildings_only_straight"] == line["buildings_covered"] - walk["buildings_covered"] > 0
+    assert 1 < v["detour_median"] < 1.9 and v["detour_p90"] >= v["detour_median"]
+
+
+def test_two_scenarios(db, city):
+    park, house = shapely.box(810, 810, 910, 910), building(db, city, "B5-5")
+    a = scenario(db, city, [("add", "park", park, None)])
+    b = scenario(db, city, [("add", "park", park, None), ("remove", "building", None, house)])
+    out = execute(db, city, "plans_comparison", {"other": str(a)}, b)
+    d = delta(out)
+    assert d["building_count"][2] == -1 and d["park_count"] == (2, 2, 0)
+    back = delta(execute(db, city, "plans_comparison", {"other": str(b)}, a))
+    assert all(back[k][2] == pytest.approx(-d[k][2]) for k in d if d[k][2] is not None)
+    with pytest.raises(AtlasError):
+        execute(db, city, "plans_comparison", {"other": str(a)}, a)
+    with pytest.raises(AtlasError):
+        execute(db, city, "plans_comparison", {"other": str(a)})
+
+
+@pytest.mark.parametrize("lang", ["en", "ru"])
+def test_new_results_read_as_sentences(db, city, lang):
+    from atlas import texts
+    from atlas.ai.narrate import claims
+    from atlas.models import AnalysisRun
+    a = scenario(db, city, [("add", "park", shapely.box(810, 810, 910, 910), None)])
+    b = scenario(db, city, [("add", "school", shapely.Point(100, 900), None)])
+    for kind, params, version in (("district_profile", {}, None), ("underserved", {"minutes": 5, "missing": 1}, None), ("detour", {"minutes": 5}, None), ("plans_comparison", {"other": str(a)}, b)):
+        out = execute(db, city, kind, params, version)
+        run = AnalysisRun(id=uuid.uuid4(), workspace_id=city.id, kind=kind, status="succeeded", params=out["params"], result=out["result"], scenario_version_id=version)
+        said = [c["text"] for c in claims(run, lang)]
+        assert said and not any("—" in x or "None" in x for x in said), (kind, said)
+        shown = texts.localize(out["result"], lang)
+        assert all(c["label"] for t in shown["tables"] for c in t["columns"]) and all(x["text"] for x in shown["limitations"])
+        assert texts.analysis(kind, lang)["method"]

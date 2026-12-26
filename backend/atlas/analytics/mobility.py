@@ -1,4 +1,5 @@
 """Walking access to facilities, catchments and routes."""
+from dataclasses import dataclass
 from typing import Literal
 
 import numpy as np
@@ -111,31 +112,48 @@ class AccessParams(Params):
         return self
 
 
-def accessibility(env: Env, p: AccessParams) -> None:
-    limit = _limit_m(p.minutes, p.speed_kmh)
-    env.load("eff_fac", p.categories, limit)
-    mapped = [c for c in p.categories if _category_mapped(env, [c]) or core.geoms_of(env, "eff_fac", c)]
-    for c in p.categories:
+@dataclass
+class Reach:
+    """Distance along the network from every origin to the nearest facility of every kind."""
+    mapped: list[str]  # kinds that the workspace has data of
+    grid: core.Grid
+    start: core.Origins
+    net: object
+    node: np.ndarray
+    extra: np.ndarray
+    dist: np.ndarray  # kinds x origins, metres; infinite beyond the limit
+    geoms: list[list]
+
+
+def reach(env: Env, categories: list[str], limit: float, cell_m: float) -> Reach:
+    env.load("eff_fac", categories, limit)
+    mapped = [c for c in categories if _category_mapped(env, [c]) or core.geoms_of(env, "eff_fac", c)]
+    for c in categories:
         if c not in mapped:
             env.limit("category_missing", category=c)
     if not mapped:
-        env.need("eff_fac", p.categories, limit)
+        env.need("eff_fac", categories, limit)
     net = env.network
-    grid = hex_grid(env, p.cell_m)
+    grid = hex_grid(env, cell_m)
     start = core.origins(env, grid)
     node, extra = net.attach(start.xy)
-    on = node >= 0
-    if (~on).any():
-        env.limit("origins_off_network", n=int((~on).sum()))
-    reached = np.zeros((len(mapped), len(start.xy)), dtype=bool)
+    if (off := int((node < 0).sum())):
+        env.limit("origins_off_network", n=off)
+    geoms = [core.geoms_of(env, "eff_fac", c) for c in mapped]
+    dist = np.array([np.where(node >= 0, net.nearest(g, limit)[np.maximum(node, 0)] + extra, np.inf) for g in geoms])
+    return Reach(mapped, grid, start, net, node, extra, np.where(dist <= limit, dist, np.inf), geoms)
+
+
+def accessibility(env: Env, p: AccessParams) -> None:
+    limit = _limit_m(p.minutes, p.speed_kmh)
+    r = reach(env, p.categories, limit, p.cell_m)
+    mapped, grid, start, on = r.mapped, r.grid, r.start, r.node >= 0
+    reached = np.isfinite(r.dist)
     rows = []
     for k, c in enumerate(mapped):
-        geoms = core.geoms_of(env, "eff_fac", c)
-        dist = net.nearest(geoms, limit)[np.maximum(node, 0)] + extra
-        reached[k] = on & (dist <= limit)
-        counts = net.count_within(geoms, limit, node[on], extra[on]) if geoms and on.any() else np.zeros(0)
-        near = dist[reached[k]]
-        rows.append([c, len(geoms), reached[k].mean() * 100, float(np.median(near)) / (p.speed_kmh * 1000 / 60) if len(near) else None,
+        counts = r.net.count_within(r.geoms[k], limit, r.node[on], r.extra[on]) if r.geoms[k] and on.any() else np.zeros(0)
+        near = r.dist[k][reached[k]]
+        rows.append([c, len(r.geoms[k]), reached[k].mean() * 100, float(np.median(near)) / (p.speed_kmh * 1000 / 60) if len(near) else None,
                      float(counts.sum() / len(start.xy)) if len(start.xy) else None])
     score = reached.sum(axis=0)
     env.metric("access_all_share", (score == len(mapped)).mean() * 100, "pct", n=len(mapped))
