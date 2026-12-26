@@ -36,7 +36,8 @@ SQL = {
     "tiny": """select id, round(size::numeric, 2)::text from (select id, ST_Dimension(geom) as d, case ST_Dimension(geom) when 2 then ST_Area(ST_Transform(geom, :srid)) when 1 then ST_Length(ST_Transform(geom, :srid)) end as size
         from features where version_id = :v and ST_Dimension(geom) > 0) x where (d = 2 and size < 2) or (d = 1 and size < 0.5)""",
     "huge": "select id, round(ST_Area(ST_Transform(geom, :srid)))::text from features where version_id = :v and category = 'building' and ST_Dimension(geom) = 2 and ST_Area(ST_Transform(geom, :srid)) > 150000",
-    "overlapping_buildings": """select b.id, a.id::text from features a join features b on b.version_id = :v and b.category = 'building' and b.id > a.id and ST_Intersects(a.geom, b.geom)
+    # "is true" keeps the index of the ids out of the plan: with 150,000 real buildings the database read it again for every one of them.
+    "overlapping_buildings": """select b.id, a.id::text from features a join features b on b.version_id = :v and b.category = 'building' and (b.id > a.id) is true and ST_Intersects(a.geom, b.geom)
         where a.version_id = :v and a.category = 'building' and ST_Dimension(a.geom) = 2 and ST_Dimension(b.geom) = 2 and not ST_Equals(a.geom, b.geom)
           and ST_Area(ST_Intersection(a.geom, b.geom)) > 0.5 * least(ST_Area(a.geom), ST_Area(b.geom))""",
     # The first object of the same kind and shape stays, the others are the repeats.

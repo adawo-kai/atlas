@@ -10,6 +10,7 @@ from typing import Annotated, Any, Literal
 import numpy as np
 import shapely
 from pydantic import BaseModel, ConfigDict, Field, field_validator
+from shapely.geometry.base import BaseGeometry
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
@@ -234,3 +235,10 @@ def origins(env: Env, grid: Grid) -> Origins:
 def geoms_of(env: Env, table: str, category: str) -> list:
     rows = env.db.execute(text(f"select ST_AsBinary(geom) from {table} where category = :c order by id"), {"c": category}).scalars().all()
     return list(shapely.from_wkb(rows)) if rows else []
+
+
+def without_containers(named: list[tuple[str, BaseGeometry]]) -> list[tuple[str, BaseGeometry]]:
+    """An outline that holds two or more of the others is the city, not one of its districts, and would count everything twice."""
+    def holds(i: int) -> int:
+        return sum(named[i][1].area > g.area and shapely.intersection(named[i][1], g).area > 0.9 * g.area > 0 for j, (_, g) in enumerate(named) if j != i)
+    return [x for i, x in enumerate(named) if holds(i) < 2]

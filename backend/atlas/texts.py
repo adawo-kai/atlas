@@ -178,7 +178,7 @@ LIMITATIONS = {
     "stale_target": ("{n} changes refer to objects that are missing from the current data and had no effect.", "Изменений, которые относятся к объектам, отсутствующим в текущих данных: {n}. Они не подействовали."),
     "scenario_empty": ("The scenario has no changes yet.", "В сценарии пока нет изменений."),
     "change_is_in_data": ("This is change in the data. An added outline may be a new building or an old one that was mapped later.", "Это изменения в данных. Добавленный контур может быть новым зданием или старым, которое отметили позже."),
-    "map_truncated": ("The map shows the first {n} changes; the figures cover all of them.", "На карте показаны первые {n} изменений; в подсчётах учтены все."),
+    "map_truncated": ("The map shows {n} of the changes, as many of every kind as possible; the figures cover all of them.", "На карте показана часть изменений ({n}), поровну каждого вида, насколько это возможно; в подсчётах учтены все."),
     "districts_cut": ("Only the {n} largest of {total} districts are shown.", "Показаны {n} крупнейших районов из {total}."),
     "different_data": ("The two scenarios were saved on different versions of the data, so a part of the difference may come from the data.", "Сценарии сохранены на разных версиях данных, поэтому часть разницы может идти от данных."),
 }

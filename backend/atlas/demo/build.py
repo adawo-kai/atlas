@@ -98,13 +98,10 @@ def fill_demo(db: Session, ws: Workspace, progress: Callable[[str, int], None] =
             done += 1
     for layer in db.scalars(select(Layer).where(Layer.workspace_id == ws.id)):
         layer.name = LAYER_NAMES[layer.category][ru] if layer.category in LAYER_NAMES else layer.name
-    # Districts carry official names in several languages; use the one of the organization.
-    db.execute(text("""update features f set name = coalesce(f.props->>:key, f.name) from dataset_versions v join datasets d on d.id = v.dataset_id
-        where f.version_id = v.id and d.workspace_id = :ws and f.props ? :key"""), {"key": "name:ru" if ru else "name:en", "ws": ws.id})
-    _translate(db, ws, ru)
+    translate(db, ws, ru)
     progress("demo_scenario", 95)
     _scenario(db, ws, ru)
-    _first_results(db, ws)
+    first_results(db, ws)
 
 
 # Places the source names only in the local language, or not in both of ours. The original name stays in the attributes.
@@ -123,17 +120,21 @@ PLACES = {
     "Мүмкүнчүлүгү чектелген балдар үчүн №30 жардамчы мектеби": ("Special School No. 30", "Вспомогательная школа № 30"),
     "Б.Н. Ельцин атындагы Кыргыз-Орус Славян университети": ("Kyrgyz-Russian Slavic University", "Кыргызско-Российский Славянский университет"),
 }
-STREET = " көчөсү"
+STREETS = ((" тар көчөсү", (" Lane", ", переулок")), (" көчөсү", (" St", ", улица")), (" проспекти", (" Avenue", ", проспект")))  # the longer ending first
 
 
-def _translate(db: Session, ws: Workspace, ru: bool) -> None:
+def translate(db: Session, ws: Workspace, ru: bool) -> None:
+    """Names in the language of the organization, where the source gives one or the ending of a street says what it is. The original stays in the attributes."""
+    db.execute(text("""update features f set name = coalesce(f.props->>:key, f.name) from dataset_versions v join datasets d on d.id = v.dataset_id
+        where f.version_id = v.id and d.workspace_id = :ws and f.props ? :key"""), {"key": "name:ru" if ru else "name:en", "ws": ws.id})
     mine = "from dataset_versions v join datasets d on d.id = v.dataset_id where f.version_id = v.id and d.workspace_id = :ws"
     for source, names in PLACES.items():
         db.execute(text(f"update features f set name = :to {mine} and f.name = :name"), {"ws": ws.id, "name": source, "to": names[ru]})
-    db.execute(text(f"update features f set name = replace(f.name, :word, :to) {mine} and f.name like '%' || :word"), {"ws": ws.id, "word": STREET, "to": ", улица" if ru else " St"})
+    for word, to in STREETS:
+        db.execute(text(f"update features f set name = left(f.name, -length(:word)) || :to {mine} and f.name like '%' || :word"), {"ws": ws.id, "word": word, "to": to[ru]})
 
 
-def _first_results(db: Session, ws: Workspace) -> None:
+def first_results(db: Session, ws: Workspace, area: dict | None = None) -> None:
     """Ordinary calculations put into the queue, so a new city opens with an overview and not with empty pages."""
     from .. import jobs  # jobs imports this module
 
@@ -145,6 +146,9 @@ def _first_results(db: Session, ws: Workspace) -> None:
     if len(dated) > 1:
         wanted.append(("temporal_change", {"dataset_id": str(buildings), "from_version": str(dated[0]), "to_version": str(dated[-1])}, None))
     for kind, params, scenario in wanted:
+        if kind == "scenario_comparison" and not scenario:
+            continue
+        params = params | ({"area": area} if area else {})
         job = jobs.enqueue(db, ws, "analysis", {"name": kind}, ws.created_by)
         db.add(AnalysisRun(workspace_id=ws.id, kind=kind, params=registry.parse_params(kind, params).model_dump(mode="json"), scenario_version_id=scenario, created_by=ws.created_by, job_id=job.id))
     db.flush()

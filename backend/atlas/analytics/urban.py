@@ -47,10 +47,12 @@ def building_density(env: Env, p: DensityParams) -> None:
 
 
 def _merged(env: Env, table: str) -> np.ndarray:
-    """Union of the polygons in the table, cut to the study area, as separate parts. Only polygons that touch each other are united:
-    one union of a whole city takes many times longer and gives the same."""
-    shapes = shapely.from_wkb(env.q(f"select ST_AsBinary(geom) from {table} where ST_Dimension(geom) = 2 order by id").scalars().all())
-    area = env.area.metric
+    """Union of the polygons in the table, cut to the study area, as separate parts."""
+    return united(shapely.from_wkb(env.q(f"select ST_AsBinary(geom) from {table} where ST_Dimension(geom) = 2 order by id").scalars().all()), env.area.metric)
+
+
+def united(shapes: np.ndarray, area) -> np.ndarray:
+    """Only polygons that touch each other are united: one union of a whole city takes many times longer and gives the same."""
     shapely.prepare(area)
     cut = ~shapely.covers(area, shapes)
     shapes[cut] = shapely.intersection(shapes[cut], area)

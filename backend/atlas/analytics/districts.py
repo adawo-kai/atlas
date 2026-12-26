@@ -8,7 +8,16 @@ from scipy.sparse import coo_matrix
 from scipy.sparse.csgraph import connected_components
 
 from ..errors import AtlasError
-from .core import Env, Facility, Minutes, Params, Speed, collection, feature
+from .core import (
+    Env,
+    Facility,
+    Minutes,
+    Params,
+    Speed,
+    collection,
+    feature,
+    without_containers,
+)
 from .mobility import _limit_m, reach
 from .urban import _category_mapped, _merged
 
@@ -23,7 +32,7 @@ def _districts(env: Env) -> list[tuple[str, object]]:
         shape = shapely.intersection(shapely.from_wkb(wkb), area)
         if LEAST_M2 <= shape.area < env.area.m2 * 0.98:
             out.append((name, shape))
-    return out
+    return without_containers(out)
 
 
 def _area_in(parts: np.ndarray, shapes: list) -> np.ndarray:

@@ -90,8 +90,8 @@ def _by_district(env: Env, xy: np.ndarray, covered: np.ndarray, least: int = 20)
     if not env.load("eff_bnd", ["boundary"]):
         return []
     points, rows = shapely.points(xy), []
-    for name, wkb in env.q("select name, ST_AsBinary(geom) from eff_bnd where name is not null order by id"):
-        shape = shapely.from_wkb(wkb)
+    named = [(name, shapely.from_wkb(wkb)) for name, wkb in env.q("select name, ST_AsBinary(geom) from eff_bnd where name is not null order by id")]
+    for name, shape in core.without_containers(named):
         shapely.prepare(shape)
         inside = shapely.contains(shape, points)
         if (n := int(inside.sum())) >= least:

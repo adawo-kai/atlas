@@ -6,7 +6,7 @@
 
 | Check | Before | Now |
 | --- | --- | --- |
-| Backend (`pytest`, real PostGIS) | 169 passed | 279 passed |
+| Backend (`pytest`, real PostGIS) | 169 passed | 281 passed |
 | Web unit tests (`vitest`) | 18 passed | 18 passed |
 | Browser (`playwright`, on a separate copy of the program) | 16 passed | 24 passed, about 3 min |
 | `ruff`, `eslint`, `tsc`, production build | clean | clean |
@@ -47,6 +47,23 @@ The 60.2 s were measured with the code of this mission before the last change. "
 
 Forty requests at once of one person: 20.4 s with 78 refusals before, 0.74 s without refusals now.
 
+## A real large city: all of Bishkek
+
+150,670 buildings, 27,435 streets and paths, on the same computer. Loading takes 70 s, both dates included.
+
+| Action | Time |
+| --- | --- |
+| Overview of the city | 18 s |
+| Building density | 7.6 s |
+| Walking access | 9.5 s |
+| District profile | 9.4 s |
+| Underserved places | 4.7 s |
+| Straight line against real walk | 6.8 s |
+| Buildings of 2021 and 2026 compared | 6.1 s, was 51 s |
+| Check of the data quality of buildings | 28 s, before did not finish in 120 s |
+
+The two slow places were found only with real data and were fixed; the figures of the comparison stayed the same.
+
 ## Review at the end
 
 A second AI reviewer, who had not written the code, read everything that this mission added. It found no critical problem, 2 serious, 7 medium and 3 small ones. All twelve were fixed (migration 0005). Ten have tests of their own; the limit on repeated corrections and the container setting for the second place of archives were checked more lightly (the first by a refusal test of the same correction, the second by `docker compose config`).
@@ -70,4 +87,4 @@ An older fault next to these was fixed too: a saved scenario lost its hand-drawn
 
 ## Not checked
 
-Containers and CI were never run. No request was made to a real AI model. Only Chrome. No outside penetration test. No real large city. Many people at once for a long time.
+Containers and CI were never run. No request was made to a real AI model. Only Chrome. No outside penetration test. Many people at once for a long time.

@@ -14,12 +14,12 @@ import { Button, Empty, ErrorNote, Load, Pill, Progress } from '../ui'
 
 interface Latest { id: string; created_at: string; metrics: Metric[]; tables: Table[]; sources: Source[] }
 interface OverviewData {
-  counts: { datasets: number; scenarios: number; reports: number; analyses: number; features: number }; data_dates: [string | null, string | null]; latest: Record<string, Latest>
+  counts: { datasets: number; scenarios: number; reports: number; analyses: number; features: number }; data_dates: [string | null, string | null]; latest: Record<string, Latest>; city: { id: string; name: string } | null
   running: { id: string; kind: string; status: Job['status']; progress: number; name: string | null }[]; activity: Activity[]
 }
 const SHOWN = ['access_all_share', 'green_share', 'building_coverage', 'building_count', 'park_count', 'classified_share']
 
-function Indicators({ data }: { data: Latest }) {
+function Indicators({ data, city }: { data: Latest; city?: string }) {
   const t = useTranslations()
   const f = useFormat()
   const ws = useWorkspace().data!
@@ -32,6 +32,7 @@ function Indicators({ data }: { data: Latest }) {
   return (
     <>
       {first && <p className="finding"><strong>{first.text}</strong></p>}
+      {city && <p className="muted">{t('overview.within', { name: city })}</p>}
       <dl className="kpis">{metrics.map((m) => { const [n, u] = f.parts(m.value!, m.unit); return <div className="kpi" key={m.key}><dt>{m.label}</dt><dd>{n}<small>{u}</small></dd></div> })}</dl>
       <div className="cols main">
         <figure className="stack tight">
@@ -56,7 +57,7 @@ export function Overview() {
   const base = `/w/${ws.id}`
   const data = useWs<OverviewData>('/overview', { every: (d) => (d?.running.length ? 1500 : false) })
   const scenarios = useScenarios()
-  const run = useWrite<void, Run>((_, b) => api(`${b}/analyses`, { body: { kind: 'district_overview' } }), ['overview', 'jobs'])
+  const run = useWrite<void, Run>((_, b) => api(`${b}/analyses`, { body: { kind: 'district_overview', ...(data.data?.city && { params: { area: { type: 'feature', id: data.data.city.id } } }) } }), ['overview', 'jobs'])
   return (
     <div className="page">
       <PageHead title={ws.name} text={ws.description ?? f.place(ws)}>
@@ -68,7 +69,7 @@ export function Overview() {
           <>
             {d.counts.datasets === 0 && !d.running.length ? (
               <Empty title={t('overview.noData')} action={can('data.edit') && <Link className="btn primary" href={`${base}/data`}>{t('overview.addData')}</Link>}>{t('overview.noDataText')}</Empty>
-            ) : d.latest.district_overview ? <Indicators key={d.latest.district_overview.id} data={d.latest.district_overview} />
+            ) : d.latest.district_overview ? <Indicators key={d.latest.district_overview.id} data={d.latest.district_overview} city={d.city?.name} />
               : d.running.length ? <div className="panel stack" role="status"><h2>{t('overview.working')}</h2>{d.running.map((j) => <div key={j.id} className="stack tight"><span>{t(`jobs.${j.kind}`)}{j.kind !== 'analysis' && j.name ? `: ${j.name}` : ''}</span><Progress value={j.progress} label={t(`status.${j.status}`)} /></div>)}</div>
                 : <Empty title={t('overview.notCalculated')} action={can('analysis.run') && <Button tone="primary" disabled={run.isPending} onClick={() => run.mutate()}>{t('overview.calculate')}</Button>}>{t('overview.notCalculatedText')}</Empty>}
             <ErrorNote error={run.error} />

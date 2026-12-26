@@ -303,3 +303,12 @@ def test_two_scenarios_name_the_troubles_of_the_other(db, city):
     db.execute(text("update scenario_changes set target_ref = gen_random_uuid() where version_id = :v"), {"v": a})
     out = execute(db, city, "plans_comparison", {"other": str(a)}, b)
     assert any(x["code"] == "stale_target" for x in out["result"]["limitations"]) and out["sources"]
+
+
+def test_the_city_is_not_one_of_its_districts(db, city):
+    add_dataset(db, city, "City", [("boundary", "city", "Whole", "rel/9", ll(shapely.box(0, 0, 1000, 950)))])
+    out = execute(db, city, "district_profile", {"minutes": 5})
+    assert [r[0] for r in out["result"]["tables"][0]["rows"]] == ["East", "West"]
+    out = execute(db, city, "facility_coverage", {"category": "school", "minutes": 5})
+    rows = next(t for t in out["result"]["tables"] if t["key"] == "coverage_by_district")["rows"]
+    assert {r[0] for r in rows} == {"East", "West"}

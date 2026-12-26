@@ -287,13 +287,13 @@ def temporal_change(env: Env, p: TemporalParams) -> None:
     env.metric("objects_after", n_new, "count", "observed")
     for key in ("added", "removed", "reshaped", "redrawn", "attributes", "same"):
         env.metric(f"objects_{key}", counts.get(key, 0), "count")
-    a_old, a_new = env.q(f"select ST_Area(ST_Union(ST_Intersection(ga, {AREA})) ), ST_Area(ST_Union(ST_Intersection(gb, {AREA}))) from chg").one()
+    a_old, a_new = (float(shapely.area(urban.united(shapely.from_wkb(env.q(f"select ST_AsBinary({g}) from chg where ST_Dimension({g}) = 2 order by id").scalars().all()), env.area.metric)).sum()) for g in ("ga", "gb"))
     if a_old or a_new:
         env.metric("mapped_area_before", a_old or 0, "m2")
         env.metric("mapped_area_after", a_new or 0, "m2")
     cap = 6000
-    rows = env.q("""select name, category, what, ST_AsBinary(case when ST_Dimension(geom) = 0 then geom else ST_SimplifyPreserveTopology(geom, 0.4) end) g from res
-                    where what in ('added', 'removed', 'reshaped') order by what, id limit :cap""", cap=cap).all()
+    rows = env.q("""select name, category, what, ST_AsBinary(case when ST_Dimension(geom) = 0 then geom else ST_SimplifyPreserveTopology(geom, 0.4) end) g
+                      from (select *, row_number() over (partition by what order by id) as nth from res where what in ('added', 'removed', 'reshaped')) x order by nth, what limit :cap""", cap=cap).all()
     if len(rows) == cap:
         env.limit("map_truncated", n=cap)
     env.geo = collection([feature(env.lonlat(shapely.from_wkb(r.g)), value=r.what, name=r.name) for r in rows], "value", "change", unit="change", title="objects_added")

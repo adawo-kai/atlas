@@ -14,6 +14,7 @@ from sqlalchemy import text
 from atlas import admin, twofactor
 from atlas.api import maps
 from atlas.db import new_session
+from atlas.models import Workspace
 
 POINT = {"type": "Point", "coordinates": [74.5735, 42.8665]}
 
@@ -533,3 +534,17 @@ def test_many_requests_at_once_do_not_block_each_other(team):
     started = time.monotonic()
     assert {r.status_code for r in asyncio.run(flood())} == {404} and time.monotonic() - started < 15
 
+
+
+def test_the_start_screen_counts_within_the_border_of_the_city(team):
+    from conftest import add_dataset
+    team.analyse("green_space")
+    seen = team.owner.get(f"{team.base}/overview")
+    assert seen["city"] is None and "green_space" in seen["latest"]
+    with new_session() as s:
+        add_dataset(s, s.get(Workspace, uuid.UUID(team.ws)), "Border", [("boundary", "city", "Whole", "rel/9", ll(shapely.box(0, 0, 1000, 950)))])
+        s.commit()
+    seen = team.owner.get(f"{team.base}/overview")
+    assert seen["city"]["name"] == "Whole" and "green_space" not in seen["latest"]  # the earlier figures were about more than the city
+    run = team.analyse("green_space", {"area": {"type": "feature", "id": seen["city"]["id"]}})
+    assert team.owner.get(f"{team.base}/overview")["latest"]["green_space"]["id"] == run["id"]

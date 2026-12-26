@@ -135,9 +135,16 @@ def overview(ctx: WS()):
     db, ws = ctx.db, ctx.workspace.id
     count = lambda model: db.scalar(select(func.count()).select_from(model).where(model.workspace_id == ws))  # noqa: E731
     latest = {}
+    # Where the outline of the city is mapped, "the whole city" is what lies inside it, not the margin around it that the workspace holds as well.
+    city = db.execute(text("""with b as (select f.id, f.name, f.geom from features f join datasets d on d.active_version_id = f.version_id
+            where d.workspace_id = :ws and f.category = 'boundary' and f.name is not null and ST_Dimension(f.geom) = 2)
+        select a.id, a.name from b a where (select count(*) from b x where x.id <> a.id and ST_Area(a.geom) > ST_Area(x.geom) and ST_Intersects(a.geom, x.geom)
+            and ST_Area(ST_Intersection(a.geom, x.geom)) > 0.9 * ST_Area(x.geom)) >= 2 order by ST_Area(a.geom) desc limit 1"""), {"ws": ws}).first()
+    area = AnalysisRun.params["area"]
+    whole = area["id"].astext == str(city.id) if city else func.coalesce(area["type"].astext, "workspace") == "workspace"
     for kind in ("district_overview", "building_density", "green_space", "accessibility", "temporal_change"):
         run = db.scalar(select(AnalysisRun).where(AnalysisRun.workspace_id == ws, AnalysisRun.kind == kind, AnalysisRun.status == "succeeded", AnalysisRun.scenario_version_id.is_(None),
-                                                  func.coalesce(AnalysisRun.params["area"]["type"].astext, "workspace") == "workspace").order_by(AnalysisRun.created_at.desc()).limit(1))
+                                                  whole).order_by(AnalysisRun.created_at.desc()).limit(1))
         if run:
             shown = texts.localize(run.result, ctx.locale)
             latest[kind] = {"id": str(run.id), "created_at": iso(run.created_at), "metrics": shown["metrics"], "tables": shown["tables"], "sources": run.sources}
@@ -146,7 +153,7 @@ def overview(ctx: WS()):
     return {
         "counts": {"datasets": count(Dataset), "scenarios": count(Scenario), "reports": count(Report), "analyses": count(AnalysisRun),
                    "features": db.scalar(select(func.coalesce(func.sum(DatasetVersion.feature_count), 0)).join(Dataset, Dataset.active_version_id == DatasetVersion.id).where(Dataset.workspace_id == ws))},
-        "data_dates": [d.isoformat() if d else None for d in dates], "latest": latest,
+        "data_dates": [d.isoformat() if d else None for d in dates], "latest": latest, "city": {"id": str(city.id), "name": city.name} if city else None,
         "running": [{"id": str(j.id), "kind": j.kind, "status": j.status, "progress": j.progress, "step": j.step, "name": j.payload.get("name")} for j in running], "activity": _activity(ctx, 8, 0)["items"],
     }
 
