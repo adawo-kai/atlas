@@ -12,7 +12,7 @@ import time
 import uuid
 from datetime import UTC, date, datetime, timedelta
 
-from sqlalchemy import delete, or_, select, update
+from sqlalchemy import delete, or_, select, true, update
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
@@ -28,6 +28,7 @@ from .geo.ingest import ingest, store_problems
 from .models import (
     AnalysisRun,
     AuditLog,
+    BackupRun,
     Conversation,
     Dataset,
     Job,
@@ -47,6 +48,7 @@ log = logging.getLogger("atlas.jobs")
 MAX_ATTEMPTS = 3
 QUICK = ("analysis", "report", "mission")  # one lane runs only these, so that a long import does not hold them up
 FAILED_UPLOAD_DAYS = 7
+BACKUP_RECORD_DAYS = 400
 TILE_DAYS = 30
 
 
@@ -231,6 +233,8 @@ def clean_up() -> None:
         db.execute(delete(RateBucket).where(RateBucket.window < now - timedelta(days=1)))
         db.execute(delete(SystemEvent).where(SystemEvent.created_at < now - timedelta(days=events.KEEP_DAYS)))
         db.execute(delete(TileCache).where(TileCache.created_at < now - timedelta(days=TILE_DAYS)))
+        good = backup.last_good(db)
+        db.execute(delete(BackupRun).where(BackupRun.started_at < now - timedelta(days=BACKUP_RECORD_DAYS), BackupRun.id != good.id if good else true()))
         stale = select(Job).where(Job.kind == "import", Job.status == "failed", Job.finished_at < now - timedelta(days=FAILED_UPLOAD_DAYS), Job.payload.has_key("file_key"))
         for job in db.scalars(stale):
             storage.delete(job.payload["file_key"])

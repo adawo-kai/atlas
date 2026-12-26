@@ -120,3 +120,20 @@ def test_only_automatic_archives_are_rotated(place, monkeypatch):
         (folder / name).write_bytes(b"x")
     made = backup.create(automatic=True)
     assert {p.name for p in folder.iterdir()} == {made.name, "atlas-20200101-000000.atlasbak", "atlas-20200101-000000.dump"}
+
+
+def test_old_records_are_removed_but_never_the_last_good_one():
+    from datetime import UTC, datetime, timedelta
+
+    from atlas import jobs
+    from atlas.models import BackupRun
+    old = datetime.now(UTC) - timedelta(days=jobs.BACKUP_RECORD_DAYS + 5)
+    with new_session() as db:
+        db.query(BackupRun).delete()
+        db.add_all([BackupRun(status="failed", started_at=old), BackupRun(status="succeeded", started_at=old, file_name="kept"), BackupRun(status="failed")])
+        db.commit()
+    jobs.clean_up()
+    with new_session() as db:
+        assert sorted((r.status, r.file_name) for r in db.query(BackupRun)) == [("failed", None), ("succeeded", "kept")]
+        db.query(BackupRun).delete()
+        db.commit()

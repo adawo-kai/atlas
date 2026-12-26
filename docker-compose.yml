@@ -1,5 +1,5 @@
 # docker compose up --build     then open http://127.0.0.1:3010
-# Needs .env with ATLAS_DB_APP_PASSWORD and ATLAS_DB_ADMIN_PASSWORD. For the internet put an HTTPS proxy in front, see docs/deployment.md.
+# Needs .env with ATLAS_DB_APP_PASSWORD, ATLAS_DB_ADMIN_PASSWORD, ATLAS_SECRET_KEYS and ATLAS_BACKUP_KEY. For the internet put an HTTPS proxy in front, see docs/deployment.md.
 name: atlas
 
 x-app: &app
@@ -10,6 +10,7 @@ x-app: &app
     ATLAS_ENV: ${ATLAS_ENV:-development}
     ATLAS_DATABASE_URL: postgresql+psycopg://atlas:${ATLAS_DB_APP_PASSWORD:?set it in .env}@db:5432/atlas
     ATLAS_STORAGE_DIR: /app/storage
+    ATLAS_SECRET_KEYS: ${ATLAS_SECRET_KEYS:?set it in .env, see docs/deployment.md}
     ATLAS_COOKIE_SECURE: ${ATLAS_COOKIE_SECURE:-false}
     ATLAS_ALLOW_REGISTRATION: ${ATLAS_ALLOW_REGISTRATION:-true}
     ATLAS_AI_PROVIDER: ${ATLAS_AI_PROVIDER:-local}
@@ -45,6 +46,15 @@ services:
   worker:
     <<: *app
     command: ["python", "-m", "atlas.jobs"]
+    # Only the worker makes archives, so only it gets the key and the right to make the database in which an archive is checked.
+    environment:
+      <<: *env
+      ATLAS_BACKUP_KEY: ${ATLAS_BACKUP_KEY:?set it in .env, see docs/deployment.md}
+      ATLAS_BACKUP_DIR: /app/backups
+      ATLAS_BACKUP_HOURS: ${ATLAS_BACKUP_HOURS:-24}
+      ATLAS_BACKUP_KEEP: ${ATLAS_BACKUP_KEEP:-14}
+      ATLAS_DB_ADMIN_URL: postgresql+psycopg://atlas_admin:${ATLAS_DB_ADMIN_PASSWORD:?set it in .env}@db:5432/postgres
+    volumes: [storage:/app/storage, backups:/app/backups]
     depends_on: { migrate: { condition: service_completed_successfully } }
     networks: [inside]
   web:
@@ -60,4 +70,4 @@ services:
 
 networks:
   inside: { ipam: { config: [{ subnet: 10.77.0.0/24 }] } }
-volumes: { db: {}, storage: {} }
+volumes: { db: {}, storage: {}, backups: {} }

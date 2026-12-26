@@ -3,6 +3,7 @@
     python scripts/big_city.py make [buildings]    an artificial city of 25 x 25 km in the TEST database, 200,000 buildings by default
     python scripts/big_city.py map                 times map tiles, lists and search
     python scripts/big_city.py work [m2 | all]     times calculations in a part of the city or in all of it
+    python scripts/big_city.py new [all]           times the calculations of the second version and the check of data quality
 
 The next run of the backend tests empties the test database again.
 """
@@ -125,7 +126,15 @@ def measure(what, size="part"):
             timed(path, lambda: p.get(base + path) and None, 2)
         return
     area = {} if size == "all" else {"area": {"type": "polygon", "geometry": shapely.geometry.mapping(ll(shapely.box(10000, 10000, 13000, 13000)))}}
-    for kind in ("building_density", "green_space", "accessibility", "network_check", "facility_coverage"):
+    if what == "new":
+        def check():
+            started = p.post(f"{base}/quality", {}, 202)
+            job = started["id"] if "id" in started else started["jobs"][0]["id"]
+            finish(job)
+            r = p.get(f"{base}/quality")
+            return json.dumps(r)[:300]
+        timed("check of data quality, whole city", check)
+    for kind in ("district_profile", "underserved", "detour") if what == "new" else ("building_density", "green_space", "accessibility", "network_check", "facility_coverage"):
         def go():
             run = p.post(f"{base}/analyses", {"kind": kind, "params": area | ({"category": "park"} if kind == "facility_coverage" else {})}, 202)
             finish(run["job_id"])
@@ -137,7 +146,7 @@ def measure(what, size="part"):
 if __name__ == "__main__":
     if sys.argv[1:2] == ["make"]:
         make(*map(int, sys.argv[2:3]))
-    elif sys.argv[1:2] in (["map"], ["work"]):
+    elif sys.argv[1:2] in (["map"], ["work"], ["new"]):
         measure(*sys.argv[1:3])
     else:
         sys.exit(__doc__)
