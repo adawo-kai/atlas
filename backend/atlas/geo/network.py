@@ -19,7 +19,7 @@ from scipy.spatial import cKDTree
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
-from .effective import State, materialize
+from .effective import State, fingerprint, materialize
 
 STEP_M, ATTACH_M, JOIN_END_M, JOIN_MID_M, POLYGON_ENTRY_M = 10.0, 100.0, 30.0, 6.0, 25.0
 NOT_WALKABLE = {"motorway", "motorway_link", "construction", "proposed", "raceway", "busway", "bus_guideway", "razed", "abandoned"}
@@ -228,9 +228,10 @@ _lock = threading.Lock()
 
 
 def load(db: Session, state: State) -> Network:
-    """Network of the whole workspace. Cached by data versions; a draft scenario may still change, so it is never cached."""
-    draft = state.scenario_version is not None and state.scenario_version.saved_at is None
-    key = (state.ws.id, *state.key)
+    """Network of the whole workspace. Cached by data versions; a draft that changes streets may still change, so it is never cached."""
+    versions, scenario = fingerprint(db, state, ("road", "path"))
+    draft = scenario is not None and state.scenario_version.saved_at is None
+    key = (state.ws.id, versions, scenario)
     table_rows = materialize(db, state, "eff_net", ["road", "path"])
     if not draft:
         with _lock:

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Annotated, Any, Literal
 
@@ -14,7 +15,7 @@ from sqlalchemy.orm import Session
 
 from ..errors import AtlasError
 from ..geo import crs, network
-from ..geo.effective import Area, State, materialize
+from ..geo.effective import Area, State, fingerprint, materialize
 from ..models import Workspace
 
 FACILITY_CATEGORIES = ("school", "healthcare", "park", "public_facility", "transit_stop", "public_space")
@@ -89,6 +90,16 @@ class Env:
     assumptions: list[dict] = field(default_factory=list)
     completeness: list[dict] = field(default_factory=list)
     geo: dict | None = None
+    memo: dict | None = None  # shared by the two sides of a comparison of one area
+
+    def once(self, key: tuple, categories: list[str], work: Callable[[], Any]) -> Any:
+        """What `work` returns. In a comparison it is done once for both sides, unless a scenario touches one of the categories that `work` reads."""
+        if self.memo is None:
+            return work()
+        key = (*key, fingerprint(self.db, self.state, categories))
+        if key not in self.memo:
+            self.memo[key] = work()
+        return self.memo[key]
 
     def metric(self, key: str, value: Any, unit: str, kind: str = "calculated", **params) -> None:
         if isinstance(value, np.generic):

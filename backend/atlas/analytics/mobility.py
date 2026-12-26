@@ -140,7 +140,8 @@ def reach(env: Env, categories: list[str], limit: float, cell_m: float) -> Reach
     if (off := int((node < 0).sum())):
         env.limit("origins_off_network", n=off)
     geoms = [core.geoms_of(env, "eff_fac", c) for c in mapped]
-    dist = np.array([np.where(node >= 0, net.nearest(g, limit)[np.maximum(node, 0)] + extra, np.inf) for g in geoms])
+    dist = np.array([env.once(("nearest", c, limit, cell_m), ["building", "road", "path", c], lambda g=g: np.where(node >= 0, net.nearest(g, limit)[np.maximum(node, 0)] + extra, np.inf))
+                     for c, g in zip(mapped, geoms)])
     return Reach(mapped, grid, start, net, node, extra, np.where(dist <= limit, dist, np.inf), geoms)
 
 
@@ -151,7 +152,8 @@ def accessibility(env: Env, p: AccessParams) -> None:
     reached = np.isfinite(r.dist)
     rows = []
     for k, c in enumerate(mapped):
-        counts = r.net.count_within(r.geoms[k], limit, r.node[on], r.extra[on]) if r.geoms[k] and on.any() else np.zeros(0)
+        counts = env.once(("count", c, limit, p.cell_m), ["building", "road", "path", c],
+                          lambda k=k: r.net.count_within(r.geoms[k], limit, r.node[on], r.extra[on]) if r.geoms[k] and on.any() else np.zeros(0))
         near = r.dist[k][reached[k]]
         rows.append([c, len(r.geoms[k]), reached[k].mean() * 100, float(np.median(near)) / (p.speed_kmh * 1000 / 60) if len(near) else None,
                      float(counts.sum() / len(start.xy)) if len(start.xy) else None])

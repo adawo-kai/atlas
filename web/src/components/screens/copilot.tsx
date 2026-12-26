@@ -76,7 +76,7 @@ function Chat({ id, status, onOpen, focus, setFocus }: { id: string | null; stat
             <p className="small muted">{status.provider === 'local' ? t('copilot.local') : t('copilot.external', { model: status.model ?? status.provider })}</p>
           </div>
         )}
-        {messages.map((m) => m.role === 'user' ? <p key={m.id} className="mine prewrap">{m.text}</p> : <article key={m.id} className="stack" data-testid="answer"><p className="prewrap" style={{ fontSize: 15, lineHeight: '24px' }}>{m.text}</p>{m.evidence && <Proof e={m.evidence} />}</article>)}
+        {messages.map((m) => m.role === 'user' ? <p key={m.id} className="mine prewrap">{m.text}</p> : <article key={m.id} className="stack" data-testid="answer"><p className="prewrap" style={{ fontSize: 15, lineHeight: '24px' }}>{m.text}</p>{m.evidence && <Proof e={m.evidence} />}{m === messages.at(-1) && !waiting && can('ai.use') && !!m.evidence?.next?.length && <div className="stack tight"><p className="small muted">{t('copilot.next')}</p><ul className="stack tight">{m.evidence.next.map((x) => <li key={x}><button className="link" onClick={() => send(x)}>{x}</button></li>)}</ul></div>}</article>)}
         {waiting && <><p className="mine prewrap">{waiting}</p><div className="stack tight" role="status"><p className="muted">{t('copilot.working')}</p><Progress value={50} label={t('copilot.working')} /></div></>}
         <ErrorNote error={ask.error} />
         <div ref={end} />

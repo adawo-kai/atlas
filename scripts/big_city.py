@@ -4,6 +4,7 @@
     python scripts/big_city.py map                 times map tiles, lists and search
     python scripts/big_city.py work [m2 | all]     times calculations in a part of the city or in all of it
     python scripts/big_city.py new [all]           times the calculations of the second version and the check of data quality
+    python scripts/big_city.py plan                adds a park in a scenario and compares it with the present state
 
 The next run of the backend tests empties the test database again.
 """
@@ -17,8 +18,6 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "backend"), str(ROOT / "backend" / "tests")]
 
 import shapely
-from atlas.db import engine, new_session
-from atlas.models import Dataset, DatasetVersion, Workspace
 from conftest import (  # sets the test database before atlas is loaded
     SRID,
     X0,
@@ -30,6 +29,10 @@ from conftest import (  # sets the test database before atlas is loaded
 )
 from geoalchemy2.shape import from_shape
 from sqlalchemy import text
+
+from atlas.db import engine, new_session
+from atlas.jobs import run_pending_jobs
+from atlas.models import Dataset, DatasetVersion, Workspace
 
 SIDE = 25_000
 STATE = ROOT / ".local" / "big-city.json"
@@ -128,12 +131,21 @@ def measure(what, size="part"):
     area = {} if size == "all" else {"area": {"type": "polygon", "geometry": shapely.geometry.mapping(ll(shapely.box(10000, 10000, 13000, 13000)))}}
     if what == "new":
         def check():
-            started = p.post(f"{base}/quality", {}, 202)
-            job = started["id"] if "id" in started else started["jobs"][0]["id"]
-            finish(job)
-            r = p.get(f"{base}/quality")
-            return json.dumps(r)[:300]
+            p.post(f"{base}/quality", {}, 202)
+            run_pending_jobs(("quality",))
+            r = p.get(f"{base}/quality")["items"][0]["report"]
+            return f"{r['status']} {r['error'] or ''} {r['objects']} objects, {r['errors']} errors, {r['warnings']} warnings"
         timed("check of data quality, whole city", check)
+    if what == "plan":
+        def compare():
+            plan = p.post(f"{base}/scenarios", {"name": f"Measured {time.time():.0f}"})
+            p.post(f"{base}/scenarios/{plan['id']}/changes", {"op": "add", "category": "park", "name": "New park", "geometry": shapely.geometry.mapping(ll(shapely.box(12000, 12000, 12400, 12400)))})
+            run = p.post(f"{base}/analyses", {"kind": "scenario_comparison", "params": {}, "scenario_version_id": p.get(f"{base}/scenarios/{plan['id']}")["current"]["id"]}, 202)
+            finish(run["job_id"])
+            r = p.get(f"{base}/analyses/{run['id']}")
+            return f"{r['status']} {r.get('error') or ''}"
+        timed("a park is added and compared, whole city", compare)
+        return
     for kind in ("district_profile", "underserved", "detour") if what == "new" else ("building_density", "green_space", "accessibility", "network_check", "facility_coverage"):
         def go():
             run = p.post(f"{base}/analyses", {"kind": kind, "params": area | ({"category": "park"} if kind == "facility_coverage" else {})}, 202)
@@ -146,7 +158,7 @@ def measure(what, size="part"):
 if __name__ == "__main__":
     if sys.argv[1:2] == ["make"]:
         make(*map(int, sys.argv[2:3]))
-    elif sys.argv[1:2] in (["map"], ["work"], ["new"]):
+    elif sys.argv[1:2] in (["map"], ["work"], ["new"], ["plan"]):
         measure(*sys.argv[1:3])
     else:
         sys.exit(__doc__)

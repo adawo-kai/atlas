@@ -20,6 +20,7 @@ test('data quality: import, check, object on the map, corrected version, and bac
   await page.getByRole('tab', { name: say('quality.title') }).click()
   // New data is checked without being asked.
   const link = page.getByTestId('quality').getByRole('link', { name: 'Spoiled schools' })
+  await expect(link).toBeVisible({ timeout: 60_000 }) // one worker does all the work in turn, other tests give it long jobs
   await link.click()
   await page.waitForURL(/data\/quality\/[0-9a-f-]{36}$/)
   const finding = (code: string) => page.locator(`li[data-code="${code}"]`)

@@ -1,5 +1,7 @@
 """Comparisons: scenario against baseline, area against area, date against date."""
 import uuid
+from dataclasses import replace
+from functools import partial
 
 import numpy as np
 import shapely
@@ -23,8 +25,8 @@ from .core import (
 )
 
 
-def _sub(env: Env, state: State | None = None, area=None) -> Env:
-    return Env(env.db, env.ws, state or env.state, area or env.area)
+def _sub(env: Env, state: State | None = None, area=None, memo: dict | None = None) -> Env:
+    return Env(env.db, env.ws, state or env.state, area or env.area, memo=memo)
 
 
 def _pick(env: Env, *keys: str) -> dict:
@@ -40,21 +42,29 @@ def core_metrics(env: Env, categories: list[str], minutes: int, speed: float, on
     A block without data is skipped and reported as a limitation instead of being shown as zero.
     """
     metrics, access, cells = [], {}, None
-    blocks = {
-        "buildings": (urban.building_density, urban.DensityParams()),
-        "green": (urban.green_space, urban.GreenParams()),
-        "land_use": (urban.land_use, urban.PlainParams()),
-        "access": (mobility.accessibility, mobility.AccessParams(categories=categories, minutes=minutes, speed_kmh=speed)),
+    blocks = {  # with the categories of objects that each of them reads
+        "buildings": (urban.building_density, urban.DensityParams(), ["building"]),
+        "green": (urban.green_space, urban.GreenParams(), ["park", "green", "tree"]),
+        "land_use": (urban.land_use, urban.PlainParams(), ["landuse", "park", "green", "water"]),
+        "access": (mobility.accessibility, mobility.AccessParams(categories=categories, minutes=minutes, speed_kmh=speed), ["building", "road", "path", *categories]),
     }
-    for name, (fn, params) in blocks.items():
-        if only and name not in only:
-            continue
-        sub = _sub(env)
+
+    def calculate(fn, params) -> tuple[Env | None, dict]:
+        sub = _sub(env, replace(env.state, used={}), memo=env.memo)
         try:
             fn(sub, params)
         except AtlasError as e:
             if e.code not in ("no_data", "no_network"):
                 raise
+            return None, sub.state.used
+        return sub, sub.state.used
+
+    for name, (fn, params, reads) in blocks.items():
+        if only and name not in only:
+            continue
+        sub, used = env.once((name,), reads, partial(calculate, fn, params))
+        env.state.add_used(used)
+        if sub is None:
             env.limit("block_unavailable", block=name)
             continue
         metrics += [m for m in sub.metrics if m["key"] in CORE_KEYS or m["key"] in ("access_all_share", "access_mean_categories")]
@@ -159,7 +169,8 @@ def plans_comparison(env: Env, p: PlansParams) -> None:
 
 def _compare(env: Env, p: ScenarioParams, before_state: State, table: str, first: str, second: str) -> None:
     after_state = env.state
-    before, after = _sub(env, before_state), _sub(env, after_state)
+    memo = {}
+    before, after = _sub(env, before_state, memo=memo), _sub(env, after_state, memo=memo)
     m0, a0, g0 = core_metrics(before, p.categories, p.minutes, p.speed_kmh)
     m1, a1, g1 = core_metrics(after, p.categories, p.minutes, p.speed_kmh)
     if not m0 and not m1:

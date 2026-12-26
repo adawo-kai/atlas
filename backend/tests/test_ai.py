@@ -63,6 +63,16 @@ def test_every_example_is_understood(ctx, question):
     assert planner.plan(question, ctx).intent not in ("unknown", "unavailable", "find")
 
 
+def test_further_questions_can_be_answered(ctx, talk):
+    from atlas.analytics import registry
+    assert set(copilot.NEXT) <= set(registry.ANALYSES)
+    for pair in copilot.Q.values():
+        for q in pair:
+            assert planner.plan(q, ctx).intent not in ("unknown", "unavailable"), q
+    assert talk("Which areas have limited access to parks?").evidence["next"][0] == "Which places lack several services at once?"
+    assert talk("How many people live here?").evidence["next"] == []
+
+
 def test_new_calculations_are_answered(db, city, talk):
     from test_analytics import scenario
     assert "Two scenarios are needed" in talk("Compare the two scenarios").text

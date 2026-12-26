@@ -4,6 +4,7 @@ Every calculation reads this view and nothing else, so the baseline and a scenar
 """
 import json
 import uuid
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 
 import shapely
@@ -74,9 +75,9 @@ class State:
     dataset_filter: list[uuid.UUID] | None = None
     used: dict[uuid.UUID, int] = field(default_factory=dict)  # version -> features read
 
-    @property
-    def key(self) -> tuple:
-        return tuple(sorted(map(str, self.versions.values()))), str(self.scenario_version.id) if self.scenario_version else None
+    def add_used(self, used: dict[uuid.UUID, int]) -> None:
+        for version, n in used.items():
+            self.used[version] = max(n, self.used.get(version, 0))
 
 
 def load_state(db: Session, ws: Workspace, scenario_version_id: uuid.UUID | None = None, datasets: list[uuid.UUID] | None = None) -> State:
@@ -93,6 +94,14 @@ def load_state(db: Session, ws: Workspace, scenario_version_id: uuid.UUID | None
     if datasets:
         versions = {d: v for d, v in versions.items() if d in set(datasets)}
     return State(ws, versions, sv)
+
+
+def fingerprint(db: Session, state: State, categories: Iterable[str]) -> tuple:
+    """Two states with the same fingerprint give `materialize` the same objects of these categories. A scenario counts only when it touches them:
+    an object that it changes or removes belongs to the category it has in the data as well as to the one it gets."""
+    touched = state.scenario_version is not None and db.execute(text("""select exists (select 1 from scenario_changes c left join features f on f.id = c.target_ref
+        where c.version_id = :sv and (c.category = any(:cats) or f.category = any(:cats)))"""), {"sv": state.scenario_version.id, "cats": list(categories)}).scalar_one()
+    return tuple(sorted(map(str, state.versions.values()))), str(state.scenario_version.id) if touched else None
 
 
 def materialize(db: Session, state: State, name: str, categories: list[str], area: BaseGeometry | None = None, buffer_m: float = 0) -> int:
@@ -120,12 +129,9 @@ def materialize(db: Session, state: State, name: str, categories: list[str], are
          where c.version_id = cast(:sv as uuid) and c.op in ('add', 'modify') and c.category = any(:cats) {where.format(g='c.geom')}"""), params)
     db.execute(text(f"create index on {name} using gist(geom)"))
     db.execute(text(f"analyze {name}"))
-    total = 0
-    for version, n in db.execute(text(f"select version_id, count(*) from {name} group by 1")):
-        total += n
-        if version:
-            state.used[version] = max(n, state.used.get(version, 0))
-    return total
+    counts = dict(db.execute(text(f"select version_id, count(*) from {name} group by 1")).all())
+    state.add_used({version: n for version, n in counts.items() if version})
+    return sum(counts.values())
 
 
 def sources_of(db: Session, state: State) -> list[dict]:

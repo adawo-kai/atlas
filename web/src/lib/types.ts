@@ -97,7 +97,7 @@ export interface ReportView {
   limitations: string[]; skipped: string[]; sources: { name: string; version: number; provider: string; date: string; license: string; url: string; attribution: string; objects: string; synthetic: boolean }[]
 }
 export interface Evidence {
-  intent: string; provider: string; model: string | null; fallback_reason: string | null; interpretation: boolean
+  intent: string; provider: string; model: string | null; fallback_reason: string | null; interpretation: boolean; next?: string[]
   claims: { text: string; kind: string; run_id: string; analysis: string }[]
   runs: { id: string; kind: string; title: string; method: string; method_version: string; area: string | null; area_type: string; hypothetical: boolean; limitations: string[]; assumptions: string[]; completeness: { label: string; share: number }[] }[]
   sources: { dataset_id: string; dataset: string; provider: string | null; date: string | null; license?: string | null; url?: string | null }[]

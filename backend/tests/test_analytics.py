@@ -127,6 +127,24 @@ def test_scenario_changes_only_what_it_should(db, city):
     assert values(db, city, "building_density")[0] == before  # the present state is untouched
 
 
+@pytest.mark.parametrize("category", ["building", "road", "path", "park", "green", "water", "landuse", "school", "healthcare", "transit_stop", "tree", "public_space"])
+def test_work_shared_by_both_sides_gives_the_same_result(db, city, monkeypatch, category):
+    """A comparison calculates once what the scenario does not touch. Without this shortcut every figure and every cell must be the same."""
+    from atlas.analytics import core
+    from atlas.geo import network
+    shape = shapely.LineString([(505, 0), (505, 1000)]) if category in ("road", "path") else shapely.Point(700, 710) if category in ("school", "healthcare", "transit_stop", "tree") else shapely.box(610, 610, 720, 720)
+    plans = [scenario(db, city, [("add", category, shape, None)]), scenario(db, city, [("add", "park", square(900, 900, 90), None)]),
+             # An object of the data is turned into one of another category: both categories are touched.
+             scenario(db, city, [("modify", category, shape, building(db, city, "B6-6"))])]
+    tasks = [("scenario_comparison", {}, v) for v in plans] + [("plans_comparison", {"other": str(plans[1])}, plans[0])]
+    params = {"minutes": 5, "categories": ["school", "park", "healthcare", "transit_stop", "public_space"]}
+    quick = [execute(db, city, kind, params | more, v) for kind, more, v in tasks]
+    monkeypatch.setattr(core.Env, "once", lambda self, key, categories, work: work())
+    monkeypatch.setattr(network, "fingerprint", lambda *a: (uuid.uuid4().hex, None))
+    for (kind, more, v), out in zip(tasks, quick):
+        assert execute(db, city, kind, params | more, v) | {"duration_ms": 0} == out | {"duration_ms": 0}, kind
+
+
 def test_empty_scenario_changes_nothing(db, city):
     _, out = values(db, city, "scenario_comparison", {}, scenario(db, city, []))
     assert all(not r[2] for r in delta(out).values())

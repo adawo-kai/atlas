@@ -69,7 +69,7 @@ def ask(db: Session, ws: Workspace, conversation: Conversation, question: str, l
         "intent": intent, "provider": completion.provider if completion else "local", "model": completion.model if completion else None, "fallback_reason": problem,
         "claims": [_claim(c, ctx.runs, lang) for r in ctx.runs for c in claims(r, lang)], "runs": [_run_card(r, lang) for r in ctx.runs],
         "sources": _sources(ctx, outputs), "tools": [{k: c[k] for k in ("tool", "arguments", "ok", "error_code", "run_id")} for c in ctx.calls],
-        "interpretation": bool(completion),
+        "interpretation": bool(completion), "next": _next(ctx, question, lang),
     }
     message = Message(conversation_id=conversation.id, role="assistant", text=text, evidence=evidence)
     db.add(message)
@@ -121,6 +121,26 @@ EXAMPLES = {
     "en": ["Which areas have limited access to parks?", "Compare the districts", "Which places lack several services at once?", "What changed in buildings since 2020?", "What does the scenario change?", "Are there errors in the data?", "How is walking access calculated?"],
     "ru": ["Где не хватает парков?", "Сравни районы", "Где не хватает сразу нескольких услуг?", "Что изменилось в зданиях с 2020 года?", "Что меняет сценарий?", "Есть ли ошибки в данных?", "Как считается пешая доступность?"],
 }
+Q = {  # questions that go further, by a short name
+    "districts": ("Compare the districts", "Сравни районы"), "several": ("Which places lack several services at once?", "Где не хватает сразу нескольких услуг?"),
+    "detour": ("How much longer is the walk than the straight line?", "Насколько путь пешком длиннее, чем по прямой?"), "quality": ("Are there errors in the data?", "Есть ли ошибки в данных?"),
+    "parks": ("Which areas have limited access to parks?", "Где не хватает парков?"), "density": ("What is the building density?", "Какая плотность застройки?"), "green": ("How much green space is there?", "Сколько здесь зелени?"),
+    "changes": ("What changed in buildings since 2020?", "Что изменилось в зданиях с 2020 года?"), "access": ("How is walking access calculated?", "Как считается пешая доступность?"),
+    "two": ("Compare the two scenarios", "Сравни два сценария"), "scenario": ("What does the scenario change?", "Что меняет сценарий?"),
+}
+NEXT = {  # what a planner would look at after a calculation
+    "facility_coverage": ("several", "detour", "quality"), "accessibility": ("several", "detour", "districts"), "underserved": ("districts", "detour", "parks"), "detour": ("several", "access"),
+    "building_density": ("districts", "changes", "green"), "green_space": ("parks", "districts"), "district_overview": ("districts", "several"), "district_profile": ("several", "density"), "area_comparison": ("districts", "several"),
+    "scenario_comparison": ("two", "several"), "plans_comparison": ("scenario", "quality"), "temporal_change": ("quality", "density"), "land_use": ("density", "green"), "spatial_distribution": ("density", "several"),
+}
+
+
+def _next(ctx: tools.ToolContext, question: str, lang: str) -> list[str]:
+    """Up to three further questions that this program can answer. Nothing is offered twice in a row."""
+    keys = NEXT.get(ctx.runs[-1].kind, ()) if ctx.runs else ("density", "several") if any(c["tool"] == "data_quality" for c in ctx.calls) else ()
+    return [q for q in (Q[k][lang == "ru"] for k in keys) if q.casefold() != question.strip().casefold()][:3]
+
+
 SUBJECTS = {"population": "населении", "traffic": "движении транспорта", "prices": "ценах", "air and noise": "качестве воздуха и шуме", "crime": "преступности",
             "weather and climate": "погоде и климате", "income": "доходах"}
 
