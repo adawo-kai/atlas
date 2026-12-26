@@ -101,7 +101,7 @@ test('11. a report and its files', async ({ page }) => {
   await page.getByRole('button', { name: say('report.new') }).first().click()
   await page.getByRole('dialog').getByRole('button', { name: say('report.create') }).click()
   await page.waitForURL(/reports\/[0-9a-f-]+$/)
-  await expect(page.getByTestId('report')).toContainText('OpenStreetMap')
+  await expect(page.getByTestId('report')).toContainText('OpenStreetMap', { timeout: 75_000 }) // nine calculations, and other tests use the same workers
   const id = page.url().split('/').pop()
   for (const [kind, starts] of [['pdf', '%PDF'], ['html', '<!doctype'], ['csv', ''], ['geojson', '{']] as const) {
     const r = await page.request.get(`/api/v1/workspaces/${city().ws}/reports/${id}/export/${kind}`)

@@ -75,7 +75,6 @@ def district_profile(env: Env, p: ProfileParams) -> None:
         points = shapely.from_wkb(env.q("select ST_AsBinary(ST_PointOnSurface(geom)) from eff_b where ST_Dimension(geom) = 2 order by id").scalars().all())
         columns["buildings"] = ("count", [int(_inside(s, points).sum()) for s in shapes])
         columns["building_coverage"] = ("pct", (_area_in(_merged(env, "eff_b"), shapes) / size * 100).tolist())
-        env.limit("footprint_not_population")
     else:
         env.limit("block_unavailable", block="buildings")
     if env.load("eff_g", ["park", "green"]) or _category_mapped(env, ["park", "green"]):
@@ -92,7 +91,13 @@ def district_profile(env: Env, p: ProfileParams) -> None:
     else:
         at, ok = shapely.points(r.start.xy), np.isfinite(r.dist)
         inside = [_inside(s, at) for s in shapes]
-        share = lambda row: [float(row[i].mean() * 100) if i.any() else None for i in inside]  # noqa: E731
+        who = r.start.people if r.start.people is not None and r.start.people.sum() > 0 else None
+        weight = who if who is not None else np.ones(len(r.start.xy))
+        share = lambda row: [float(weight[i & row].sum() / weight[i].sum() * 100) if weight[i].sum() > 0 else None for i in inside]  # noqa: E731
+        if who is not None:
+            columns["people"] = ("count", [round(float(who[i].sum())) for i in inside])
+            columns["people_per_ha"] = ("per_ha", [float(who[i].sum()) / a * 10_000 for i, a in zip(inside, size)])
+            env.assume("shares_of_people")
         columns["access_all_share"] = ("pct", share(ok.all(axis=0)))
         for k, c in enumerate(r.mapped):
             columns[f"access_{c}"] = ("pct", share(ok[k]))
@@ -136,9 +141,14 @@ def underserved(env: Env, p: UnderservedParams) -> None:
     lacks = ~np.isfinite(r.dist)
     poor = lacks.sum(axis=0) >= need
     n, noun = len(poor), "buildings" if r.start.from_buildings else "cells"
+    who = r.start.people if r.start.people is not None and r.start.people.sum() > 0 else None
     env.metric(f"{noun}_total", n, "count", "observed")
     env.metric(f"{noun}_underserved", int(poor.sum()), "count")
     env.metric("underserved_share", poor.mean() * 100 if n else None, "pct")
+    if who is not None:
+        env.metric("people_total", round(float(who.sum())), "count", "estimated")
+        env.metric("people_underserved", round(float(who[poor].sum())), "count", "estimated")
+        env.metric("people_underserved_share", float(who[poor].sum() / who.sum()) * 100, "pct", "estimated")
     env.metric("missing_at_least", need, "count", "assumption", n=len(r.mapped))
     env.metric("threshold_time", p.minutes, "min", "assumption")
     env.assume("walking_speed", kmh=p.speed_kmh)
@@ -167,13 +177,15 @@ def underserved(env: Env, p: UnderservedParams) -> None:
             place = near[0] if near and near[1].intersects(shape) else None
             shares = lacks[:, here].mean(axis=1)
             worst = int(np.argmax(shares))
-            rows.append([z, place, int(here.sum()), shape.area, r.mapped[worst], float(shares[worst] * 100)])
+            rows.append([z, place, int(here.sum()), shape.area, r.mapped[worst], float(shares[worst] * 100), round(float(who[here].sum())) if who is not None else 0])
             shapes.append(shape)
-    order = sorted(range(len(rows)), key=lambda i: (-rows[i][2], -rows[i][3]))
+    order = sorted(range(len(rows)), key=lambda i: (-rows[i][6], -rows[i][2], -rows[i][3]))
     env.metric("underserved_zones", len(rows), "count")
-    env.table("underserved_zones", [("zone", "count"), ("place", "text"), (noun, "count"), ("area", "m2"), ("missing_most", "category"), ("missing_share", "pct")], [[k + 1, *rows[i][1:]] for k, i in enumerate(order[:15])])
-    env.table("missing_by_category", [("category", "category"), (noun, "count"), ("lacking_share", "pct")], [[c, int(lacks[k].sum()), float(lacks[k].mean() * 100)] for k, c in enumerate(r.mapped)])
-    env.geo = collection([feature(env.lonlat(shapely.simplify(shapes[i], 1)), value=rows[i][2], name=str(k + 1)) for k, i in enumerate(order)], "value", "count", unit="count", title=f"{noun}_underserved")
+    env.table("underserved_zones", [("zone", "count"), ("place", "text"), (noun, "count"), ("area", "m2"), ("missing_most", "category"), ("missing_share", "pct"), *([("people", "count")] if who is not None else [])],
+              [[k + 1, *rows[i][1:7 if who is not None else 6]] for k, i in enumerate(order[:15])])
+    env.table("missing_by_category", [("category", "category"), (noun, "count"), ("lacking_share", "pct"), *([("people", "count")] if who is not None else [])],
+              [[c, int(lacks[k].sum()), float(lacks[k].mean() * 100), *([round(float(who[lacks[k]].sum()))] if who is not None else [])] for k, c in enumerate(r.mapped)])
+    env.geo = collection([feature(env.lonlat(shapely.simplify(shapes[i], 1)), value=rows[i][6 if who is not None else 2], name=str(k + 1)) for k, i in enumerate(order)], "value", "count", unit="count", title="people_underserved" if who is not None else f"{noun}_underserved")
 
 
 class DetourParams(Params):

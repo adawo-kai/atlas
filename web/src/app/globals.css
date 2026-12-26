@@ -141,6 +141,15 @@ td.right, th.right { white-space: nowrap; }
 .kpi dd { margin-top: 4px; font-size: 28px; line-height: 36px; font-variant-numeric: tabular-nums; letter-spacing: -0.01em; }
 .kpi dd small { font-size: 14px; color: var(--muted); letter-spacing: 0; margin-left: 4px; }
 .kpi p { font-size: 12px; line-height: 16px; color: var(--muted); margin-top: 2px; }
+/* what is far from home: every line is a button that changes the map */
+.choices { display: grid; gap: 8px; list-style: none; padding: 0; margin: 0; }
+.choices button { display: grid; gap: 4px; width: 100%; padding: 12px 14px; text-align: left; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); transition: border-color 0.15s, background 0.15s; }
+.choices button:hover { border-color: var(--muted); }
+.choices button[aria-pressed='true'] { border-color: var(--accent); background: var(--accent-soft); }
+.choices strong { font-size: 20px; line-height: 26px; font-variant-numeric: tabular-nums; }
+.choices small { color: var(--muted); }
+.choices i { display: block; height: 4px; border-radius: 2px; background: var(--active); overflow: hidden; }
+.choices b { display: block; height: 100%; background: var(--accent); }
 .finding { font-size: 16px; line-height: 24px; max-width: 78ch; }
 .facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 8px 16px; }
 .facts dt { color: var(--muted); }

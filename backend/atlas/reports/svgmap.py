@@ -17,7 +17,9 @@ DIVERGING = ["#a4501a", "#d99a5b", "#f3f1ea", "#7fb8a4", "#1e7b4f"]
 KINDS = {
     "residential": "#d9cfc0", "industrial": "#b7a9bd", "commercial": "#d8b0a4", "retail": "#e0b9ad", "construction": "#cfc9a8", "cemetery": "#a9bda5", "military": "#c6b3a5",
     "garages": "#bfc3c8", "religious": "#c9b8d6", "park": "#7fb58a", "green": "#b3d3a8", "water": "#8fbfdc", "added": "#1e7b4f", "removed": "#c4242a", "reshaped": "#a86f0c",
+    "on_foot": "#1b6c80", "by_transit": "#b9d4d9",
 }
+MAJOR, MINOR = ["trunk", "primary", "secondary"], ["tertiary", "residential", "unclassified"]
 AREAS = ["#1b6c80", "#a86f0c", "#2f70bb", "#1e7b4f", "#b0485e", "#5d5f60", "#7a8f1f", "#8a5a34"]
 
 
@@ -67,7 +69,7 @@ def _path(geom, project) -> str:
     return "".join(out)
 
 
-def render(db: Session, ws: Workspace, run: AnalysisRun, lang: str, width: int = 900) -> str | None:
+def render(db: Session, ws: Workspace, run: AnalysisRun, lang: str, width: int = 900, memo: dict | None = None) -> str | None:
     geo = run.geo
     if not geo or not geo["features"]:
         return None
@@ -80,7 +82,11 @@ def render(db: Session, ws: Workspace, run: AnalysisRun, lang: str, width: int =
     elif geo["scale"] == "route":
         outline = shapely.union_all(shapely.from_geojson([json.dumps(f["geometry"]) for f in geo["features"]])).envelope
     frame = crs.transform(outline, 4326, srid)
-    west, south, east, north = frame.bounds
+    if geo.get("sites"):  # the walks to the places, larger than on a map of the whole city
+        shown = crs.transform(shapely.union_all(shapely.from_geojson([json.dumps(f["geometry"]) for f in geo["features"]])), 4326, srid).buffer(700)
+        west, south, east, north = shown.bounds
+    else:
+        west, south, east, north = frame.bounds
     pad = max(east - west, north - south) * 0.03 + 20
     west, south, east, north = west - pad, south - pad, east + pad, north + pad
     k = width / (east - west)
@@ -97,19 +103,29 @@ def render(db: Session, ws: Workspace, run: AnalysisRun, lang: str, width: int =
         merged = "".join(_path(shapely.from_wkb(r), project) for r in rows)
         return f'<path d="{merged}" {style}/>' if merged else ""
 
-    context = db.execute(text(f"""
-        select case when f.category = 'road' then case when f.kind in ('trunk', 'primary', 'secondary') then 'major' else 'minor' end else f.category end c,
-               ST_AsBinary(ST_SimplifyPreserveTopology(ST_Transform(f.geom, {int(srid)}), 2)) g
-          from features f join datasets d on d.active_version_id = f.version_id
-         where d.workspace_id = :ws and f.geom && ST_Transform(ST_MakeEnvelope(:w, :s, :e, :n, {int(srid)}), 4326)
-           and (f.category in ('water', 'park') or (f.category = 'road' and f.kind in ('trunk', 'primary', 'secondary', 'tertiary', 'residential', 'unclassified')))"""),
-        {"ws": ws.id, "w": west, "s": south, "e": east, "n": north}).all()
-    layer: dict[str, list] = {}
-    for c, g in context:
-        layer.setdefault(c, []).append(bytes(g))
+    # Maps of one report mostly show the same place, so streets and water are read and drawn once for all of them.
+    memo = {} if memo is None else memo
+    here = (ws.id, round(west), round(south), round(east), round(north), width)
+    if here not in memo:
+        fine = 1 / k < 12  # metres in a pixel; small streets of a whole city are only noise
+        context = db.execute(text(f"""
+            select case when f.category = 'road' then case when f.kind in ('trunk', 'primary', 'secondary') then 'major' else 'minor' end
+                        when f.category = 'water' and ST_Dimension(f.geom) = 1 then 'stream' else f.category end c,
+                   ST_AsBinary(ST_SimplifyPreserveTopology(ST_Transform(f.geom, {int(srid)}), :tolerance)) g
+              from features f join datasets d on d.active_version_id = f.version_id
+             where d.workspace_id = :ws and f.geom && ST_Transform(ST_MakeEnvelope(:w, :s, :e, :n, {int(srid)}), 4326)
+               and (f.category in ('water', 'park') or (f.category = 'road' and f.kind = any(:roads)))"""),
+            {"ws": ws.id, "w": west, "s": south, "e": east, "n": north, "tolerance": max(2, 0.4 / k), "roads": MAJOR + MINOR if fine else MAJOR}).all()
+        layer: dict[str, list] = {}
+        for c, g in context:
+            layer.setdefault(c, []).append(bytes(g))
+        memo[here] = (
+            paths(layer.get("park", []), 'fill="#e3eee2"') + paths(layer.get("water", []), 'fill="#dcebf4" stroke="#c5dcea" stroke-width="1" fill-rule="evenodd"')
+            + paths(layer.get("stream", []), 'fill="none" stroke="#c5dcea" stroke-width="1"'),
+            paths(layer.get("minor", []), 'fill="none" stroke="#ffffff" stroke-width="0.8" stroke-opacity="0.9"') + paths(layer.get("major", []), 'fill="none" stroke="#6f7377" stroke-width="1.2" stroke-opacity="0.75"'))
+    under, over = memo[here]
     legend, color = scale_of(geo)
-    body = [f'<rect width="{width}" height="{height}" fill="#fbfbfa"/>',
-            paths(layer.get("park", []), 'fill="#e3eee2"'), paths(layer.get("water", []), 'fill="#dcebf4" stroke="#c5dcea" stroke-width="1" fill-rule="evenodd"')]
+    body = [f'<rect width="{width}" height="{height}" fill="#fbfbfa"/>', under]
     groups: dict[str, list] = {}
     for f in geo["features"]:
         groups.setdefault(color(f["properties"]["value"]), []).append(crs.transform(shapely.from_geojson(json.dumps(f["geometry"])), 4326, srid))
@@ -118,8 +134,7 @@ def render(db: Session, ws: Workspace, run: AnalysisRun, lang: str, width: int =
         d = "".join(_path(g, project) for g in geoms)
         paint = f'fill="none" stroke="{c}" stroke-width="4" stroke-linejoin="round"' if geo["scale"] == "route" else f'fill="{c}" fill-opacity="{opacity if geo["scale"] != "areas" else 0.35}" fill-rule="evenodd"'
         body.append(f'<path d="{d}" {paint}/>')
-    body.append(paths(layer.get("minor", []), 'fill="none" stroke="#ffffff" stroke-width="0.8" stroke-opacity="0.9"'))
-    body.append(paths(layer.get("major", []), 'fill="none" stroke="#6f7377" stroke-width="1.2" stroke-opacity="0.75"'))
+    body.append(over)
     if geo["scale"] not in ("steps", "route"):
         body.append(f'<path d="{_path(frame, project)}" fill="none" stroke="#131416" stroke-width="1.6"/>')
     # Scale bar: a round length close to a fifth of the width.
@@ -129,6 +144,10 @@ def render(db: Session, ws: Workspace, run: AnalysisRun, lang: str, width: int =
     y = height - 18
     body.append(f'<rect x="8" y="{y - 28}" width="{nice * k + 20:.0f}" height="38" fill="#fff" fill-opacity="0.88"/>')
     body.append(f'<path d="M18 {y}h{nice * k:.0f}" stroke="#131416" stroke-width="3"/><text x="18" y="{y - 8}" font-size="15" font-family="IBM Plex Sans, sans-serif" fill="#131416">{escape(label)}</text>')
+    if geo.get("sites"):  # places are small on the map of a city, so each is marked with its number
+        for i, site in enumerate(geo["sites"], 1):
+            (x, yy), = project(shapely.get_coordinates(crs.transform(shapely.point_on_surface(shapely.from_geojson(json.dumps(site))), 4326, srid)))
+            body.append(f'<circle cx="{x:.1f}" cy="{yy:.1f}" r="12" fill="#131416" stroke="#fff" stroke-width="2"/><text x="{x:.1f}" y="{yy + 5:.1f}" text-anchor="middle" font-size="14" font-weight="600" font-family="IBM Plex Sans, sans-serif" fill="#fff">{i}</text>')
     for p in [geo["point"]] if geo.get("point") else geo.get("ends") or []:
         (x, yy), = project(shapely.get_coordinates(crs.transform(shapely.Point(p), 4326, srid)))
         body.append(f'<circle cx="{x:.1f}" cy="{yy:.1f}" r="7" fill="#131416" stroke="#fff" stroke-width="2.5"/>')
@@ -139,7 +158,7 @@ def render(db: Session, ws: Workspace, run: AnalysisRun, lang: str, width: int =
 
 def legend_label(key: str, geo: dict, lang: str) -> str:
     if geo["scale"] == "category":
-        return texts.landuse(key, lang)
+        return texts.value(key, lang) if key in texts.VALUES else texts.landuse(key, lang)
     if geo["scale"] == "change":
         return texts.value(key, lang)
     if geo["scale"] == "steps":

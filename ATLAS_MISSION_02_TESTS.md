@@ -85,6 +85,18 @@ A second AI reviewer, who had not written the code, read everything that this mi
 
 An older fault next to these was fixed too: a saved scenario lost its hand-drawn object after the next drawing.
 
+## 27 December 2026
+
+| Found | Now |
+| --- | --- |
+| The API closed quiet connections after 5 seconds, sometimes just as the web server sent the next request: error 500 | It keeps them for 75 seconds |
+| Rivers and canals drawn as lines were filled on the maps of reports and made large blue shapes | They are lines |
+| A number above a million in a limitation became `1.43934e+06` | Whole number |
+| Opening the report of a whole city took 8 to 10 seconds, because every map drew all streets again | About 2 seconds |
+| The map of a result showed the whole city, a walk of ten minutes was a dot | The map opens on the result |
+
+The search for places was compared with a full search over all places, and a found place was put into a scenario: the comparison gave the promised number of residents.
+
 ## Not checked
 
 Containers and CI were never run. No request was made to a real AI model. Only Chrome. No outside penetration test. Many people at once for a long time.

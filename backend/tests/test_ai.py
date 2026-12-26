@@ -69,7 +69,7 @@ def test_further_questions_can_be_answered(ctx, talk):
     for pair in copilot.Q.values():
         for q in pair:
             assert planner.plan(q, ctx).intent not in ("unknown", "unavailable"), q
-    assert talk("Which areas have limited access to parks?").evidence["next"][0] == "Which places lack several services at once?"
+    assert talk("Which areas have limited access to parks?").evidence["next"][:2] == ["Where should a new park be built?", "Which places lack several services at once?"]
     assert talk("How many people live here?").evidence["next"] == []
 
 
@@ -78,7 +78,7 @@ def test_new_calculations_are_answered(db, city, talk):
     assert "Two scenarios are needed" in talk("Compare the two scenarios").text
     for x in (100, 800):
         scenario(db, city, [("add", "park", shapely.box(x, 810, x + 90, 900), None)])
-    for question, kind in (("Compare the districts", "district_profile"), ("Which places lack several services at once?", "underserved"), ("How long is the detour?", "detour"), ("Compare the two scenarios", "plans_comparison")):
+    for question, kind in (("Compare the districts", "district_profile"), ("Which places lack several services at once?", "underserved"), ("How long is the detour?", "detour"), ("Where should a new school be built?", "site_search"), ("Compare the two scenarios", "plans_comparison")):
         m = talk(question)
         assert [r["kind"] for r in m.evidence["runs"]] == [kind], (question, m.text)
         assert not copilot.unverified_numbers(m.text, [c["text"] for c in m.evidence["claims"]])

@@ -18,6 +18,7 @@ from ..errors import AtlasError
 from ..geo import crs, network
 from ..geo.effective import Area, State, fingerprint, materialize
 from ..models import Workspace
+from . import people
 
 FACILITY_CATEGORIES = ("school", "healthcare", "park", "public_facility", "transit_stop", "public_space")
 Facility = Literal["school", "healthcare", "park", "public_facility", "transit_stop", "public_space"]
@@ -120,7 +121,8 @@ class Env:
         for k, v in params.items():
             numbers = [float(x) for x in (*str(same["params"].get(k, v)).split("–"), *str(v).split("–"))]
             low, high = min(numbers), max(numbers)
-            same["params"][k] = f"{low:g}" if low == high else f"{low:g}–{high:g}"
+            low, high = (int(x) if x == int(x) else x for x in (low, high))
+            same["params"][k] = low if low == high else f"{low:g}–{high:g}" if high < 100_000 else f"{low}–{high}"
 
     def assume(self, code: str, **params) -> None:
         entry = {"code": code, "params": params}
@@ -219,15 +221,29 @@ class Origins:
     """Places walks start from: buildings, or cell centres where no buildings are mapped."""
     xy: np.ndarray
     from_buildings: bool
+    people: np.ndarray | None = None  # estimated residents of every building, when the workspace has a population grid
+
+
+def buildings(env: Env) -> Origins:
+    """Buildings of the study area with the people who live in them."""
+    rows = env.q(f"""select id::text, ST_X(p), ST_Y(p) from (select ST_PointOnSurface(geom) p, id from eff_origin where ST_Dimension(geom) = 2) b
+                     where ST_Intersects(p, {AREA}) order by id""").all() if env.load("eff_origin", ["building"]) else []
+    xy = np.array([r[1:3] for r in rows], dtype=float).reshape(-1, 2)
+    found = people.residents(env.db, env.state) if rows else None
+    if found is None:
+        return Origins(xy, True)
+    env.limit("population_estimate", n=round(found.total))
+    if found.unplaced >= 1:
+        env.limit("population_unplaced", n=round(found.unplaced))
+    return Origins(xy, True, people.of(found, np.array([r[0] for r in rows], dtype="U36")))
 
 
 def origins(env: Env, grid: Grid) -> Origins:
-    if env.load("eff_origin", ["building"]):
-        rows = env.q(f"""select ST_AsBinary(p) from (select ST_PointOnSurface(geom) p, id from eff_origin where ST_Dimension(geom) = 2) b
-                         where ST_Intersects(p, {AREA}) order by id""").scalars().all()
-        if rows:
+    start = buildings(env)
+    if len(start.xy):
+        if start.people is None:
             env.limit("buildings_not_people")
-            return Origins(shapely.get_coordinates(shapely.from_wkb(rows)), True)
+        return start
     env.limit("no_buildings_cells_used")
     return Origins(shapely.get_coordinates(shapely.point_on_surface(grid.cells)), False)
 

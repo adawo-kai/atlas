@@ -13,12 +13,12 @@ import { PageHead } from './shell'
 import { Button, Dialog, Empty, ErrorNote, Input, JobPill, Load, Select } from './ui'
 
 export const FACILITIES = ['school', 'healthcare', 'park', 'transit_stop', 'public_facility', 'public_space'] as const
-type FieldName = 'area' | 'minutes' | 'speed_kmh' | 'category' | 'mode' | 'distance_m' | 'categories' | 'cell_m' | 'min_park_ha' | 'point' | 'start' | 'end' | 'areas' | 'object_category' | 'measure' | 'missing'
+type FieldName = 'area' | 'minutes' | 'speed_kmh' | 'category' | 'mode' | 'distance_m' | 'categories' | 'cell_m' | 'min_park_ha' | 'point' | 'start' | 'end' | 'areas' | 'object_category' | 'measure' | 'missing' | 'new_service' | 'places' | 'bus_kmh' | 'wait_min'
 /** Which questions a calculation asks. Everything else keeps the default of the server. */
 const FORMS: Record<string, FieldName[]> = {
   district_overview: ['area', 'categories', 'minutes'], building_density: ['area', 'cell_m'], land_use: ['area'], spatial_distribution: ['area', 'object_category'], area_comparison: ['areas'], green_space: ['area', 'min_park_ha'],
   district_profile: ['area', 'measure', 'categories', 'minutes'], underserved: ['area', 'categories', 'missing', 'minutes', 'speed_kmh'], detour: ['area', 'category', 'minutes', 'speed_kmh'],
-  facility_coverage: ['area', 'category', 'mode', 'minutes', 'distance_m', 'speed_kmh'], accessibility: ['area', 'categories', 'minutes', 'speed_kmh'], catchment: ['point', 'speed_kmh'], route: ['start', 'end', 'speed_kmh'], network_check: ['area'],
+  facility_coverage: ['area', 'category', 'mode', 'minutes', 'distance_m', 'speed_kmh'], accessibility: ['area', 'categories', 'minutes', 'speed_kmh'], catchment: ['point', 'speed_kmh'], site_search: ['area', 'new_service', 'places', 'minutes', 'speed_kmh'], transit_reach: ['point', 'minutes', 'wait_min', 'bus_kmh', 'speed_kmh'], route: ['start', 'end', 'speed_kmh'], network_check: ['area'],
 }
 
 export function DrawOnMap({ mode, title, onDone, onClose }: { mode: DrawMode; title: string; onDone: (g: Geometry) => void; onClose: () => void }) {
@@ -53,12 +53,15 @@ export function Facilities({ value, onChange }: { value: string[]; onChange: (v:
 }
 
 type Values = Record<string, unknown> & { area: AreaSpec }
-const START: Values = { area: { type: 'workspace' }, minutes: 10, speed_kmh: 4.8, category: 'park', mode: 'network', distance_m: 800, categories: ['school', 'healthcare', 'park', 'transit_stop'], cell_m: 250, min_park_ha: 0, areas: [], object_category: 'healthcare', measure: 'building_coverage', missing: 2 }
+const START: Values = { area: { type: 'workspace' }, minutes: 10, speed_kmh: 4.8, category: 'park', mode: 'network', distance_m: 800, categories: ['school', 'healthcare', 'park', 'transit_stop'], cell_m: 250, min_park_ha: 0, areas: [], object_category: 'healthcare', measure: 'building_coverage', missing: 2, new_service: 'park', places: 5, wait_min: 7, bus_kmh: 17 }
+
+const NEW_SERVICES = ['park', 'school', 'healthcare'] as const
 
 function RunForm({ kind, onStarted }: { kind: string; onStarted: (r: Run) => void }) {
   const t = useTranslations()
   const areas = useAreas()
-  const [v, setV] = useState<Values>(START)
+  const search = useSearchParams()
+  const [v, setV] = useState<Values>(() => ({ ...START, minutes: kind === 'transit_reach' ? 30 : START.minutes, new_service: NEW_SERVICES.find((c) => c === search.get('for')) ?? START.new_service }))
   const [placing, setPlacing] = useState<'point' | 'start' | 'end' | null>(null)
   const set = (k: string, x: unknown) => setV((old) => ({ ...old, [k]: x }))
   const fields = FORMS[kind] ?? ['area']
@@ -70,8 +73,8 @@ function RunForm({ kind, onStarted }: { kind: string; onStarted: (r: Run) => voi
     const p: Record<string, unknown> = {}
     for (const k of fields) {
       if (k === 'areas') p.areas = chosen.map((id) => ({ type: 'feature', id }))
-      else if (k === 'object_category') p.category = v.object_category
-      else if (k === 'distance_m') { if (v.mode === 'straight') p.distance_m = Number(v.distance_m) } else p[k] = ['minutes', 'speed_kmh', 'cell_m', 'min_park_ha', 'missing'].includes(k) ? Number(v[k]) : v[k]
+      else if (k === 'object_category' || k === 'new_service') p.category = v[k]
+      else if (k === 'distance_m') { if (v.mode === 'straight') p.distance_m = Number(v.distance_m) } else p[k] = ['minutes', 'speed_kmh', 'cell_m', 'min_park_ha', 'missing', 'places', 'wait_min', 'bus_kmh'].includes(k) ? Number(v[k]) : v[k]
     }
     start.mutate(p)
   }
@@ -89,14 +92,18 @@ function RunForm({ kind, onStarted }: { kind: string; onStarted: (r: Run) => voi
       )}
       {(['point', 'start', 'end'] as const).filter(has).map(place)}
       {has('category') && <Select label={t('form.service')} options={FACILITIES.map((c) => [c, t(`category.${c}`)])} value={String(v.category)} onChange={(e) => set('category', e.target.value)} />}
+      {has('new_service') && <Select label={t('form.newService')} options={NEW_SERVICES.map((c) => [c, t(`form.new_${c}`)])} value={String(v.new_service)} onChange={(e) => set('new_service', e.target.value)} />}
+      {has('places') && <Input label={t('form.places')} type="number" min={1} max={10} required value={String(v.places)} onChange={(e) => set('places', e.target.value)} />}
       {has('object_category') && <Select label={t('form.objects')} options={['school', 'healthcare', 'public_facility', 'transit_stop', 'building', 'park', 'public_space'].map((c) => [c, t(`category.${c}`)])} value={String(v.object_category)} onChange={(e) => set('object_category', e.target.value)} />}
       {has('categories') && <Facilities value={v.categories as string[]} onChange={(x) => set('categories', x)} />}
       {has('measure') && <Select label={t('form.measure')} options={(['building_coverage', 'green_share', 'access_all_share'] as const).map((k) => [k, t(`measure.${k}`)])} value={String(v.measure)} onChange={(e) => set('measure', e.target.value)} />}
       {has('missing') && <Input label={t('form.missing')} hint={t('form.missingHint')} type="number" min={1} max={Math.max(1, (v.categories as string[]).length)} required value={String(v.missing)} onChange={(e) => set('missing', e.target.value)} />}
       {has('mode') && <Select label={t('form.mode')} options={[['network', t('form.network')], ['straight', t('form.straight')]]} value={String(v.mode)} onChange={(e) => set('mode', e.target.value)} />}
-      {has('minutes') && v.mode === 'network' && <Input label={t('form.minutes')} type="number" min={3} max={45} required value={String(v.minutes)} onChange={(e) => set('minutes', e.target.value)} />}
+      {has('minutes') && v.mode === 'network' && <Input label={t(kind === 'transit_reach' ? 'form.tripMinutes' : 'form.minutes')} type="number" min={kind === 'transit_reach' ? 10 : 3} max={kind === 'transit_reach' ? 60 : 45} required value={String(v.minutes)} onChange={(e) => set('minutes', e.target.value)} />}
       {has('distance_m') && v.mode === 'straight' && <Input label={t('form.distance')} type="number" min={50} max={5000} required value={String(v.distance_m)} onChange={(e) => set('distance_m', e.target.value)} />}
       {has('speed_kmh') && v.mode === 'network' && <Input label={t('form.speed')} hint={t('form.speedHint')} type="number" min={2} max={7} step={0.1} required value={String(v.speed_kmh)} onChange={(e) => set('speed_kmh', e.target.value)} />}
+      {has('wait_min') && <Input label={t('form.wait')} hint={t('form.waitHint')} type="number" min={0} max={30} required value={String(v.wait_min)} onChange={(e) => set('wait_min', e.target.value)} />}
+      {has('bus_kmh') && <Input label={t('form.busSpeed')} type="number" min={8} max={50} required value={String(v.bus_kmh)} onChange={(e) => set('bus_kmh', e.target.value)} />}
       {has('cell_m') && <Select label={t('form.cell')} options={[['100', '100 m'], ['250', '250 m'], ['500', '500 m']]} value={String(v.cell_m)} onChange={(e) => set('cell_m', e.target.value)} />}
       {has('min_park_ha') && <Input label={t('form.minPark')} type="number" min={0} max={20} step={0.1} required value={String(v.min_park_ha)} onChange={(e) => set('min_park_ha', e.target.value)} />}
       <ErrorNote error={start.error} />

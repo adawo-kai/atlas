@@ -45,15 +45,15 @@ export interface QualityDetail extends QualityHead {
   dataset: string; origin: string; outdated: boolean; drafts_affected: number; history: QualityHead[]; previous: (QualityHead & { issues: Record<string, number> }) | null; correction: Job | null
   summary: { issues: QualityFinding[]; categories: { category: string; count: number; named: number | null; typed: number | null; identified: number | null }[]; facts: { extent_share: number | null } } | null
 }
-export interface Metric { key: string; kind: 'observed' | 'calculated' | 'assumption' | 'hypothetical'; unit: string; value: number | null; label: string; text: string | null }
+export interface Metric { key: string; kind: 'observed' | 'calculated' | 'assumption' | 'hypothetical' | 'estimated'; unit: string; value: number | null; label: string; text: string | null }
 export interface MetricRef { key: string; unit: string; label: string }
 export type Cell = string | number | null | MetricRef
 export interface Table { key: string; title: string; columns: { key: string; unit: string; label: string }[]; rows: Cell[][] }
 export interface Source {
   dataset_id: string; version_id: string; name: string; provider: string | null; license: string | null; url: string | null; attribution: string | null; observed_on: string | null; version: number; features_used: number; synthetic: boolean
 }
-export interface Geo extends FeatureCollection<Geometry, { value: number | string; name?: string; n?: number; before?: number; after?: number; _c?: string }> {
-  scale: string; unit: string; title: string; max?: number; steps?: number[]; ends?: [number, number][]
+export interface Geo extends FeatureCollection<Geometry, { value: number | string; name?: string; n?: number; before?: number; after?: number; far?: number[]; _c?: string }> {
+  scale: string; unit: string; title: string; max?: number; steps?: number[]; ends?: [number, number][]; kinds?: string[]; sites?: Geometry[]; category?: string
 }
 export interface Statement { text: string; kind: string; metrics: string[]; run_id: string }
 export interface Run {

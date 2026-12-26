@@ -15,7 +15,7 @@ import { ChangeFacts, PlanHistory, STATUSES, StatusPill } from './scenario-parts
 import { Facilities } from '../workbench'
 import { Button, Confirm, Dialog, Empty, ErrorNote, Input, Load, Menu, Pill, Select, Tabs, useToast } from '../ui'
 
-const SHAPE: Record<string, DrawMode> = { building: 'polygon', park: 'polygon', green: 'polygon', water: 'polygon', landuse: 'polygon', public_space: 'polygon', road: 'line', path: 'line', transit_stop: 'point', tree: 'point', school: 'point', healthcare: 'point', public_facility: 'point' }
+const SHAPE: Record<string, DrawMode> = { building: 'polygon', park: 'polygon', green: 'polygon', water: 'polygon', landuse: 'polygon', public_space: 'polygon', road: 'line', transit_route: 'line', path: 'line', transit_stop: 'point', tree: 'point', school: 'point', healthcare: 'point', public_facility: 'point' }
 const TONE = { add: 'positive', modify: 'warning', remove: 'negative' } as const
 /** An object of one's own kind may have any shape, so the shape is chosen together with it. */
 const FREE: DrawMode[] = ['polygon', 'line', 'point']

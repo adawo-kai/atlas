@@ -12,7 +12,7 @@ import { QualityOverview } from './quality'
 import { Button, Dialog, Empty, ErrorNote, Input, JobPill, Load, Pill, Progress, Select, Tabs } from '../ui'
 
 export const FILE_TYPES = '.geojson,.json,.csv,.kml,.zip,.gpkg'
-const CATEGORIES = ['auto', 'building', 'road', 'path', 'park', 'green', 'water', 'landuse', 'transit_stop', 'school', 'healthcare', 'public_facility', 'public_space', 'boundary', 'tree', 'custom']
+const CATEGORIES = ['auto', 'building', 'road', 'path', 'park', 'green', 'water', 'landuse', 'transit_stop', 'school', 'healthcare', 'public_facility', 'public_space', 'boundary', 'tree', 'population', 'transit_route', 'custom']
 
 export function Upload({ dataset, onClose }: { dataset?: Dataset; onClose: () => void }) {
   const t = useTranslations()

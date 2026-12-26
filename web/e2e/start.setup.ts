@@ -10,8 +10,8 @@ test('1. registration, organization and the demonstration city', async ({ page }
   await page.getByRole('button', { name: say('start.openDemo') }).click()
   await page.waitForURL('**/overview')
   const ws = /\/w\/([^/]+)/.exec(page.url())![1]
-  await expect(page.getByText(say('overview.map')).first()).toBeVisible({ timeout: 75_000 })
-  await expect(page.locator('.kpi').first()).toBeVisible()
+  await expect(page.getByText(say('overview.farTitle')).first()).toBeVisible({ timeout: 75_000 })
+  await expect(page.locator('.choices button').first()).toBeVisible()
   await page.context().storageState({ path: STATE })
   const w = await call<{ org_id: string }>(page, `/workspaces/${ws}`)
   writeFileSync(CITY, JSON.stringify({ ws, org: w.org_id, person }))

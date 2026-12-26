@@ -1,12 +1,14 @@
 'use client'
 import { useLocale, useTranslations } from 'next-intl'
 import Link from 'next/link'
+import { useRouter } from 'next/navigation'
 import { useMemo, useRef, type ReactNode } from 'react'
 import { api, download } from '@/lib/api'
 import { useFormat } from '@/lib/format'
+import { bboxOf, roomy, unite } from '@/lib/geo'
 import { useCan, useErrorText, useLayers, useRun, useWorkspace, useWrite, useWsId } from '@/lib/hooks'
 import { scaleOf } from '@/lib/scale'
-import type { Cell, Change, Geo, MetricRef, Run, Source, Table } from '@/lib/types'
+import type { Cell, Change, Geo, MetricRef, Run, Scenario, Source, Table } from '@/lib/types'
 import { CityMap, type MapHandle } from './map'
 import { Button, Empty, ErrorNote, Loading, Menu, Pill, Progress, useToast } from './ui'
 
@@ -95,12 +97,14 @@ export function RunMap({ run, changes }: { run: Run; changes?: Change[] }) {
   const layers = useLayers()
   const handle = useRef<MapHandle | null>(null)
   const t = useTranslations()
-  const quiet = useMemo(() => (layers.data?.items ?? []).filter((l) => l.category && BACKDROP.includes(l.category) && l.version_id).map((l) => ({ ...l, visible: true, opacity: l.category === 'road' ? 0.5 : 0.45, filter: null, style: { label: l.category === 'boundary' } })), [layers.data])
+  const quiet = useMemo(() => (layers.data?.items ?? []).filter((l) => l.category && (BACKDROP.includes(l.category) || (l.category === 'transit_route' && run.kind === 'transit_reach')) && l.version_id).map((l) => ({ ...l, visible: true, opacity: l.category === 'road' ? 0.5 : 0.45, filter: null, style: { label: l.category === 'boundary' } })), [layers.data, run.kind])
+  // The map opens on the result itself: a walk from one house is lost on a map of a whole city.
+  const box = useMemo(() => roomy(unite((run.geo?.features ?? []).map((x) => bboxOf(x.geometry)))), [run.geo])
   if (!ws.data || !run.geo?.features.length) return null
   const area = run.params.area as { type?: string } | undefined
   return (
     <figure className="stack tight">
-      <div className="framed"><CityMap workspace={ws.data.id} bbox={ws.data.bbox} layers={quiet} label={t('result.mapOf', { title: run.title })} result={run.geo} changes={changes} outline={area?.type && area.type !== 'workspace' ? run.result!.area.outline : null} handle={handle} /></div>
+      <div className="framed"><CityMap workspace={ws.data.id} bbox={box ?? ws.data.bbox} layers={quiet} label={t('result.mapOf', { title: run.title })} result={run.geo} changes={changes} selected={run.geo.sites?.length ? { type: 'GeometryCollection', geometries: run.geo.sites } : null} outline={run.result!.area.name || (area?.type && area.type !== 'workspace') ? run.result!.area.outline : null} handle={handle} /></div>
       <figcaption className="row between wrap"><Legend geo={run.geo} /></figcaption>
     </figure>
   )
@@ -132,6 +136,22 @@ export function RunActions({ run, onDeleted }: { run: Run; onDeleted?: () => voi
   )
 }
 
+/** The found places become a scenario, so that they can be moved, compared and reported like any other plan. */
+function PlanFromSites({ run }: { run: Run }) {
+  const t = useTranslations()
+  const router = useRouter()
+  const id = useWsId()
+  const can = useCan()
+  const sites = run.geo?.sites ?? [], category = String(run.params.category)
+  const make = useWrite<void, Scenario>(async (_, base) => {
+    const plan = await api<Scenario>(`${base}/scenarios`, { body: { name: t(`plan.${category}`), description: t('plan.about') } })
+    for (const [i, geometry] of sites.entries()) await api(`${base}/scenarios/${plan.id}/changes`, { body: { op: 'add', category, name: t('plan.place', { n: i + 1 }), geometry } })
+    return plan
+  }, ['scenarios', 'overview'], (plan) => router.push(`/w/${id}/scenarios/${plan.id}`))
+  if (!sites.length || !can('scenario.edit')) return null
+  return <div className="stack tight"><div><Button tone="primary" disabled={make.isPending} onClick={() => make.mutate()}>{t('plan.make', { n: sites.length })}</Button></div><ErrorNote error={make.error} /></div>
+}
+
 /** A finished calculation: what was found, the figures, the map, the tables, and what it rests on. */
 export function RunView({ id, onDeleted, changes, head = true, extra }: { id: string; onDeleted?: () => void; changes?: Change[]; head?: boolean; extra?: ReactNode }) {
   const t = useTranslations()
@@ -156,6 +176,7 @@ export function RunView({ id, onDeleted, changes, head = true, extra }: { id: st
       {hypothetical && <p className="note warning">{t('result.hypothetical')}</p>}
       {first && <div className="stack tight"><p className="finding"><strong>{first.text}</strong></p>{rest.length > 0 && <ul className="bullets">{rest.map((s) => <li key={s.text}>{s.text}</li>)}</ul>}</div>}
       {main.length > 0 && <dl className="kpis">{main.slice(0, 8).map((m) => { const [n, u] = f.parts(m.value!, m.unit); return <div key={m.key + m.label} className="kpi"><dt>{m.label}</dt><dd>{n}<small>{u}</small></dd><p>{t(`kind.${m.kind}`)}</p></div> })}</dl>}
+      {r.kind === 'site_search' && <PlanFromSites run={r} />}
       {extra}
       <RunMap run={r} changes={changes} />
       {r.result!.tables.filter((x) => x.rows.length).map((x) => <section key={x.key} className="stack tight"><h2>{x.title}</h2><ResultTable table={x} /></section>)}

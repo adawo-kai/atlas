@@ -11,14 +11,14 @@ import { PageHead } from '../shell'
 import { AreaPicker, FACILITIES } from '../workbench'
 import { Button, Dialog, Empty, ErrorNote, Input, JobPill, Load, Progress, Select } from '../ui'
 
-const KINDS = ['city_overview', 'district', 'facility_access', 'mobility', 'green_space', 'building_density', 'districts', 'scenario', 'plans', 'history', 'data_quality', 'custom'] as const
+const KINDS = ['service_gaps', 'city_overview', 'district', 'facility_access', 'mobility', 'green_space', 'building_density', 'districts', 'scenario', 'plans', 'history', 'data_quality', 'custom'] as const
 
 function NewReport({ onClose }: { onClose: () => void }) {
   const t = useTranslations()
   const f = useFormat()
   const router = useRouter()
   const ws = useWorkspace().data!
-  const [kind, setKind] = useState<string>('city_overview')
+  const [kind, setKind] = useState<string>('service_gaps')
   const [title, setTitle] = useState('')
   const [locale, setLocale] = useState(f.locale)
   const [area, setArea] = useState<AreaSpec>({ type: 'workspace' })

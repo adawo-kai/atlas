@@ -102,7 +102,22 @@ class Network:
         Neighbouring facilities are taken together, and only with the streets no farther than the limit in a straight line:
         a walk of that length cannot leave them, and in a large city they are a small part of all streets."""
         out = np.zeros(len(at), dtype=int)
-        groups = [self._shortest_entries(*g) for g in map(self.entries, geoms) if len(g[0])]
+        for _, here, within in self._around(geoms, limit_m, at, extra, chunk):
+            out[here] += within.sum(axis=0)
+        return out
+
+    def reached(self, geoms: list, limit_m: float, at: np.ndarray, extra: np.ndarray, chunk: int = 24) -> list[np.ndarray]:
+        """The origins within the limit of every geometry."""
+        out = [np.zeros(0, dtype=int) for _ in geoms]
+        for numbers, here, within in self._around(geoms, limit_m, at, extra, chunk):
+            for i, row in zip(numbers, within):
+                out[i] = here[row]
+        return out
+
+    def _around(self, geoms: list, limit_m: float, at: np.ndarray, extra: np.ndarray, chunk: int):
+        entries = [self.entries(g) for g in geoms]
+        number = [i for i, g in enumerate(entries) if len(g[0])]
+        groups = [self._shortest_entries(*entries[i]) for i in number]
         corner = np.array([self.xy[nodes].min(axis=0) for nodes, _ in groups]).reshape(-1, 2)
         order = np.lexsort(np.floor(corner / (3 * limit_m)).T)
         local = np.empty(len(self.xy), dtype=int)
@@ -115,8 +130,7 @@ class Network:
             here = np.flatnonzero(local[at] >= 0)
             g = self._with_sources(self.graph[near][:, near], [(local[nodes], d) for nodes, d in part])
             dist = dijkstra(g, directed=True, indices=np.arange(len(near), len(near) + len(part)), limit=limit_m)
-            out[here] += (dist[:, local[at[here]]] + extra[here] <= limit_m).sum(axis=0)
-        return out
+            yield [number[i] for i in order[start:start + chunk]], here, dist[:, local[at[here]]] + extra[here] <= limit_m
 
     def route(self, a: tuple[float, float], b: tuple[float, float]):
         """Shortest path between two points: (length in metres, coordinates), or None when not connected."""

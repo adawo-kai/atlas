@@ -546,5 +546,13 @@ def test_the_start_screen_counts_within_the_border_of_the_city(team):
         s.commit()
     seen = team.owner.get(f"{team.base}/overview")
     assert seen["city"]["name"] == "Whole" and "green_space" not in seen["latest"]  # the earlier figures were about more than the city
-    run = team.analyse("green_space", {"area": {"type": "feature", "id": seen["city"]["id"]}})
-    assert team.owner.get(f"{team.base}/overview")["latest"]["green_space"]["id"] == run["id"]
+    for params in ({"area": {"type": "feature", "id": seen["city"]["id"]}}, {}):  # chosen by name, and as the whole area
+        run = team.analyse("green_space", params)
+        assert team.owner.get(f"{team.base}/overview")["latest"]["green_space"]["id"] == run["id"]
+
+
+def test_report_of_what_is_missing_nearby(team):
+    report = team.owner.post(f"{team.base}/reports", {"kind": "service_gaps", "minutes": 5}, 202)
+    finish(report["job"]["id"] if "job" in report else report["job_id"])
+    done = team.owner.get(f"{team.base}/reports/{report['id']}")
+    assert done["status"] == "succeeded", done

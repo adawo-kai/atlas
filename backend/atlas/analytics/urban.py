@@ -5,7 +5,7 @@ from pydantic import Field
 from scipy.sparse import coo_matrix
 from scipy.sparse.csgraph import connected_components
 
-from . import core
+from . import core, people
 from .core import AREA, Env, Params, collection, feature, hex_grid
 
 
@@ -130,7 +130,13 @@ def green_space(env: Env, p: GreenParams) -> None:
     if env.load("eff_tree", ["tree"]):
         env.metric("tree_count", env.q(f"select count(*) from eff_tree where ST_Intersects(geom, {AREA})").scalar_one(), "count", "observed")
     env.limit("green_mapped_only")
-    env.limit("no_population_data")
+    found = people.residents(env.db, env.state)
+    if found is None:
+        env.limit("no_population_data")
+    elif (living := float(core.buildings(env).people.sum() if len(found.ids) else 0)) > 0:
+        env.metric("people_total", round(living), "count", "estimated")
+        env.metric("green_per_person", r.total / living, "m2", "estimated")
+        env.metric("park_per_person", r.parks / living, "m2", "estimated")
     shapes = env.q(f"""select category, name, hypothetical, ST_AsBinary(ST_SimplifyPreserveTopology(ST_Intersection(geom, {AREA}), 0.5)) g from eff
                        where ST_Dimension(geom) = 2 order by ST_Area(geom) desc limit 4000""").all()
     env.geo = collection([feature(env.lonlat(shapely.from_wkb(r.g)), value=r.category, name=r.name, hypothetical=r.hypothetical) for r in shapes],

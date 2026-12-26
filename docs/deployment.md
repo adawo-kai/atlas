@@ -10,11 +10,21 @@ Nothing has been deployed. The container files are written and `docker compose c
 2. `docker compose up --build`
 3. Open http://127.0.0.1:3010
 
-Containers: `db` (PostGIS), `migrate` (runs once), `api`, `worker`, `web`. Only `web` is published, and only on the local address.
+Containers: `db` (PostGIS), `migrate` (runs once), `api`, `worker`, `worker-2` (a second pair of hands that makes no archives), `web`. Only `web` is published, and only on the local address.
 
-## On the internet
+## On the internet, the short way
 
-1. A server with 4 GB of memory is a reasonable start for one city of this size.
+`deploy/https.yml` adds Caddy, which gets the HTTPS certificate by itself, and turns on the production settings. On a rented server with Docker, once the name of the site points to it:
+
+1. Copy the project there. Run `python3 scripts/dev.py setup` on your own computer or make the values by hand: `.env` needs `ATLAS_DB_APP_PASSWORD`, `ATLAS_DB_ADMIN_PASSWORD`, `ATLAS_SECRET_KEYS`, `ATLAS_BACKUP_KEY` and `ATLAS_DOMAIN=your.name`. Use new passwords and keys, not those of the home computer, unless its archive is restored there.
+2. `docker compose -f docker-compose.yml -f deploy/https.yml up --build -d`
+3. Open the site, register the owner, then set `ATLAS_ALLOW_REGISTRATION=false` in `.env` and repeat the command.
+
+The composition was checked with `docker compose config`. It was not started on a server, because that needs a paid server and a name.
+
+## On the internet, in detail
+
+1. A server with 4 GB of memory is a reasonable start for one city district. For a whole city like Bishkek with two workers 8 GB is a careful guess, not a measurement.
 2. An HTTPS proxy (Caddy, nginx) in front of `web`. Put the address from which the proxy reaches `web` into `ATLAS_WEB_TRUSTED_PROXIES` (with Docker it is usually the gateway, 10.77.0.1). Without it all visitors count as one address and share the limits on sign-in attempts. Never put an address there that visitors can use directly.
 3. In `.env`: `ATLAS_ENV=production` and `ATLAS_COOKIE_SECURE=true`. The API refuses to start in production without the second one and without `ATLAS_SECRET_KEYS`. The API description is switched off in production.
 4. `ATLAS_ALLOW_REGISTRATION=false` once the owner has an account, if people should join only by invitation.

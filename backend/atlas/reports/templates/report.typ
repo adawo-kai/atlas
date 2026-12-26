@@ -16,7 +16,7 @@
 #let small(body) = text(8.2pt, fill: muted, body)
 #let rows-table(cols, header, rows) = table(
   // Many figures share the width evenly, otherwise they would leave nothing for the names.
-  columns: if cols.len() > 4 and cols.filter(n => n).len() == cols.len() - 1 { (1.7fr,) + (1fr,) * (cols.len() - 1) } else { cols.map(n => if n { auto } else { 1fr }) },
+  columns: if cols.len() > 4 and cols.filter(n => n).len() == cols.len() - 1 { cols.enumerate().map(((i, n)) => if not n { 1.7fr } else if i == 0 { auto } else { 1fr }) } else { cols.map(n => if n { auto } else { 1fr }) },
   align: (x, y) => if cols.at(x) { right } else { left },
   stroke: (x, y) => (bottom: 0.5pt + rule),
   inset: (x: 5pt, y: 4.2pt),

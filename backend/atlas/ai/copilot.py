@@ -118,18 +118,19 @@ def _sources(ctx: tools.ToolContext, outputs: list[dict]) -> list[dict]:
 
 # ——— answers without a model
 EXAMPLES = {
-    "en": ["Which areas have limited access to parks?", "Compare the districts", "Which places lack several services at once?", "What changed in buildings since 2020?", "What does the scenario change?", "Are there errors in the data?", "How is walking access calculated?"],
-    "ru": ["Где не хватает парков?", "Сравни районы", "Где не хватает сразу нескольких услуг?", "Что изменилось в зданиях с 2020 года?", "Что меняет сценарий?", "Есть ли ошибки в данных?", "Как считается пешая доступность?"],
+    "en": ["Which areas have limited access to parks?", "Compare the districts", "Where should a new park be built?", "Which places lack several services at once?", "What changed in buildings since 2020?", "What does the scenario change?", "Are there errors in the data?", "How is walking access calculated?"],
+    "ru": ["Где не хватает парков?", "Сравни районы", "Где построить новый парк?", "Где не хватает сразу нескольких услуг?", "Что изменилось в зданиях с 2020 года?", "Что меняет сценарий?", "Есть ли ошибки в данных?", "Как считается пешая доступность?"],
 }
 Q = {  # questions that go further, by a short name
     "districts": ("Compare the districts", "Сравни районы"), "several": ("Which places lack several services at once?", "Где не хватает сразу нескольких услуг?"),
     "detour": ("How much longer is the walk than the straight line?", "Насколько путь пешком длиннее, чем по прямой?"), "quality": ("Are there errors in the data?", "Есть ли ошибки в данных?"),
     "parks": ("Which areas have limited access to parks?", "Где не хватает парков?"), "density": ("What is the building density?", "Какая плотность застройки?"), "green": ("How much green space is there?", "Сколько здесь зелени?"),
     "changes": ("What changed in buildings since 2020?", "Что изменилось в зданиях с 2020 года?"), "access": ("How is walking access calculated?", "Как считается пешая доступность?"),
+    "new_park": ("Where should a new park be built?", "Где построить новый парк?"), "new_school": ("Where should a new school be built?", "Где построить новую школу?"),
     "two": ("Compare the two scenarios", "Сравни два сценария"), "scenario": ("What does the scenario change?", "Что меняет сценарий?"),
 }
 NEXT = {  # what a planner would look at after a calculation
-    "facility_coverage": ("several", "detour", "quality"), "accessibility": ("several", "detour", "districts"), "underserved": ("districts", "detour", "parks"), "detour": ("several", "access"),
+    "site_search": ("new_school", "parks", "scenario"), "facility_coverage": ("new_park", "several", "detour"), "accessibility": ("several", "detour", "districts"), "underserved": ("districts", "detour", "parks"), "detour": ("several", "access"),
     "building_density": ("districts", "changes", "green"), "green_space": ("parks", "districts"), "district_overview": ("districts", "several"), "district_profile": ("several", "density"), "area_comparison": ("districts", "several"),
     "scenario_comparison": ("two", "several"), "plans_comparison": ("scenario", "quality"), "temporal_change": ("quality", "density"), "land_use": ("density", "green"), "spatial_distribution": ("density", "several"),
 }

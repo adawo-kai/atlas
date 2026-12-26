@@ -68,6 +68,12 @@ def facility_coverage(env: Env, p: CoverageParams) -> None:
     env.metric(f"{unit}_covered", int(covered.sum()), "count")
     env.metric("coverage_share", covered.mean() * 100 if n else None, "pct", category=p.category)
     env.metric(f"{unit}_uncovered", int((~covered).sum()), "count")
+    if start.people is not None:
+        near, everyone = float(start.people[covered].sum()), float(start.people.sum())
+        env.metric("people_total", round(everyone), "count", "estimated")
+        env.metric("people_covered", round(near), "count", "estimated")
+        env.metric("people_uncovered", round(everyone - near), "count", "estimated")
+        env.metric("people_coverage_share", near / everyone * 100 if everyone else None, "pct", "estimated", category=p.category)
     if covered.any():
         reach = np.sort(dist[covered])
         env.metric("median_distance_covered", float(np.median(reach)), "m")
@@ -81,12 +87,13 @@ def facility_coverage(env: Env, p: CoverageParams) -> None:
     hit = np.bincount(idx[ok], weights=covered[ok].astype(float), minlength=len(grid.cells))
     env.geo = collection([feature(env.lonlat(c), value=round(h / t * 100, 1), n=int(t)) for c, t, h in zip(grid.cells, total, hit) if t], "value", "share",
                          unit="pct", title="coverage_share", cell_m=grid.edge_m)
-    if start.from_buildings and (rows := _by_district(env, start.xy, covered)):
-        env.table("coverage_by_district", [("name", "text"), ("buildings", "count"), ("uncovered", "count"), ("coverage_share", "pct")], rows)
+    if start.from_buildings and (rows := _by_district(env, start.xy, covered, start.people)):
+        columns = [("buildings", "count"), ("uncovered", "count"), ("coverage_share", "pct")] if start.people is None else [("people", "count"), ("people_without", "count"), ("people_share", "pct")]
+        env.table("coverage_by_district", [("name", "text"), *columns], rows)
 
 
-def _by_district(env: Env, xy: np.ndarray, covered: np.ndarray, least: int = 20) -> list[list]:
-    """The same buildings grouped by mapped district, the lowest share first. Only the part of a district inside the study area counts."""
+def _by_district(env: Env, xy: np.ndarray, covered: np.ndarray, people: np.ndarray | None, least: int = 20) -> list[list]:
+    """The same buildings, or the people who live in them, grouped by mapped district, the lowest share first. Only the part of a district inside the study area counts."""
     if not env.load("eff_bnd", ["boundary"]):
         return []
     points, rows = shapely.points(xy), []
@@ -94,9 +101,13 @@ def _by_district(env: Env, xy: np.ndarray, covered: np.ndarray, least: int = 20)
     for name, shape in core.without_containers(named):
         shapely.prepare(shape)
         inside = shapely.contains(shape, points)
-        if (n := int(inside.sum())) >= least:
-            hit = int(covered[inside].sum())
-            rows.append([name, n, n - hit, hit / n * 100])
+        if (n := int(inside.sum())) < least:
+            continue
+        hit = int(covered[inside].sum())
+        if people is not None:
+            n, hit = float(people[inside].sum()), float(people[inside & covered].sum())
+        if n:
+            rows.append([name, round(n), round(n - hit), hit / n * 100])
     return sorted(rows, key=lambda r: r[3]) if len(rows) > 1 else []
 
 
@@ -145,6 +156,14 @@ def reach(env: Env, categories: list[str], limit: float, cell_m: float) -> Reach
     return Reach(mapped, grid, start, net, node, extra, np.where(dist <= limit, dist, np.inf), geoms)
 
 
+ACCESS_COLUMNS = [("category", "category"), ("facilities", "count"), ("coverage_share", "pct"), ("median_time", "min"), ("mean_reachable", "decimal")]
+PEOPLE_COLUMNS = [("people_share", "pct"), ("people_without", "count")]
+
+
+def access_columns(rows: list) -> list[tuple[str, str]]:
+    return ACCESS_COLUMNS + (PEOPLE_COLUMNS if rows and len(rows[0]) > len(ACCESS_COLUMNS) else [])
+
+
 def accessibility(env: Env, p: AccessParams) -> None:
     limit = _limit_m(p.minutes, p.speed_kmh)
     r = reach(env, p.categories, limit, p.cell_m)
@@ -157,14 +176,20 @@ def accessibility(env: Env, p: AccessParams) -> None:
         near = r.dist[k][reached[k]]
         rows.append([c, len(r.geoms[k]), reached[k].mean() * 100, float(np.median(near)) / (p.speed_kmh * 1000 / 60) if len(near) else None,
                      float(counts.sum() / len(start.xy)) if len(start.xy) else None])
+        if start.people is not None and start.people.sum() > 0:
+            near = float(start.people[reached[k]].sum())
+            rows[-1] += [near / float(start.people.sum()) * 100, round(float(start.people.sum()) - near)]
     score = reached.sum(axis=0)
     env.metric("access_all_share", (score == len(mapped)).mean() * 100, "pct", n=len(mapped))
     env.metric("access_mean_categories", float(score.mean()), "count_of", n=len(mapped))
     env.metric("access_none_share", (score == 0).mean() * 100, "pct")
     env.metric("buildings_total" if start.from_buildings else "cells_total", len(start.xy), "count", "observed")
+    if start.people is not None and (everyone := float(start.people.sum())) > 0:
+        env.metric("people_total", round(everyone), "count", "estimated")
+        env.metric("people_access_all_share", float(start.people[score == len(mapped)].sum()) / everyone * 100, "pct", "estimated", n=len(mapped))
     env.metric("threshold_time", p.minutes, "min", "assumption")
     env.metric("threshold_distance", limit, "m", "assumption")
-    env.table("access_by_category", [("category", "category"), ("facilities", "count"), ("coverage_share", "pct"), ("median_time", "min"), ("mean_reachable", "decimal")], rows)
+    env.table("access_by_category", access_columns(rows), rows)
     env.assume("walking_speed", kmh=p.speed_kmh)
     env.limit("facility_no_capacity")
     env.limit("extent_edge")
@@ -172,8 +197,10 @@ def accessibility(env: Env, p: AccessParams) -> None:
     ok = idx >= 0
     total = np.bincount(idx[ok], minlength=len(grid.cells))
     summed = np.bincount(idx[ok], weights=score[ok].astype(float), minlength=len(grid.cells))
-    env.geo = collection([feature(env.lonlat(c), value=round(s / t, 2), n=int(t)) for c, t, s in zip(grid.cells, total, summed) if t], "value", "count",
-                         unit="count_of", title="access_mean_categories", max=len(mapped), cell_m=grid.edge_m)
+    far = np.array([np.bincount(idx[ok], weights=(~reached[k])[ok].astype(float), minlength=len(grid.cells)) for k in range(len(mapped))]).T
+    # far: the share of buildings that do not reach each kind of service, in the order of `kinds`
+    env.geo = collection([feature(env.lonlat(c), value=round(s / t, 2), n=int(t), far=[round(x / t * 100) for x in f]) for c, t, s, f in zip(grid.cells, total, summed, far) if t], "value", "count",
+                         unit="count_of", title="access_mean_categories", max=len(mapped), cell_m=grid.edge_m, kinds=mapped)
 
 
 class CatchmentParams(Params):

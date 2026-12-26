@@ -19,10 +19,10 @@ WORDS = {
     "summary": ("Summary", "Главное"), "area": ("Area", "Территория"), "generated": ("Generated", "Создан"), "sources": ("Data sources", "Источники данных"), "method": ("Method", "Метод"),
     "limitations": ("Limitations", "Ограничения"), "assumptions": ("Assumptions", "Допущения"), "scenario": ("Scenario", "Сценарий"), "indicator": ("Indicator", "Показатель"), "value": ("Value", "Значение"),
     "provider": ("Provider", "Поставщик"), "date": ("Date of data", "Дата данных"), "license": ("Licence", "Лицензия"), "objects": ("Objects used", "Использовано объектов"), "dataset": ("Dataset", "Набор данных"),
-    "whole": ("Whole workspace", "Вся рабочая область"), "drawn": ("Drawn area", "Нарисованная территория"), "completeness": ("Data completeness", "Полнота данных"), "synthetic": ("synthetic demonstration data", "синтетические демонстрационные данные"),
+    "whole": ("Whole area", "Вся территория"), "drawn": ("Drawn area", "Нарисованная территория"), "completeness": ("Data completeness", "Полнота данных"), "synthetic": ("synthetic demonstration data", "синтетические демонстрационные данные"),
     "hypothetical": ("Modeled result under the selected assumptions. It is not a forecast.", "Модельный результат при выбранных допущениях. Это не прогноз."),
     "skipped": ("Not included", "Не вошло"), "no_date": ("not stated", "не указана"), "made_with": ("Made with ATLAS from the data listed above. A planning aid, not an engineering certificate.", "Сделано в ATLAS по данным, перечисленным выше. Помощь в планировании, а не инженерное заключение."),
-    "version": ("version", "версия"), "observed": ("observed", "из данных"), "assumption": ("assumption", "допущение"),
+    "version": ("version", "версия"), "observed": ("observed", "из данных"), "estimated": ("estimate", "оценка"), "assumption": ("assumption", "допущение"),
 }
 
 
@@ -39,7 +39,7 @@ def cell_text(v, unit: str, lang: str, row_unit: str | None = None, signed: bool
 
 
 # Shares worth seeing as bars: table and its columns. Tables whose rows are indicators are drawn by indicator instead.
-BARS = {"access_by_category": ("coverage_share",), "land_use": ("share",), "coverage_by_district": ("coverage_share",), "missing_by_category": ("lacking_share",), "district_profile": ("building_coverage", "green_share", "access_all_share")}
+BARS = {"access_by_category": ("coverage_share",), "land_use": ("share",), "coverage_by_district": ("coverage_share", "people_share"), "missing_by_category": ("lacking_share",), "district_profile": ("building_coverage", "green_share", "access_all_share"), "sites": ()}
 SIDE_BY_SIDE = ("scenario_comparison", "plans_comparison", "area_comparison")
 MOST_BARS, MOST_CHARTS = 20, 4
 
@@ -74,10 +74,10 @@ def view(db: Session, ws: Workspace, report: Report) -> dict:
     lang = report.locale
     c = report.content
     w = {k: v[lang == "ru"] for k, v in WORDS.items()}
-    sections = []
+    sections, drawn_before = [], {}
     for run in build.load_runs(db, report):
         shown = texts.localize(run.result, lang)
-        drawn = svgmap.render(db, ws, run, lang)
+        drawn = svgmap.render(db, ws, run, lang, memo=drawn_before)
         tables = []
         for t in shown["tables"]:
             rows = []
@@ -87,9 +87,9 @@ def view(db: Session, ws: Workspace, report: Report) -> dict:
                                        col["key"] in ("difference", "change_pct")) for v, col in zip(r, t["columns"], strict=True)])
             tables.append({"title": t["title"], "columns": [{"label": x["label"], "number": x["unit"] not in ("text", "category", "landuse", "metric", "op", "date")} for x in t["columns"]], "rows": rows})
         sections.append({
-            "title": texts.analysis(run.kind, lang)["title"], "question": texts.analysis(run.kind, lang)["question"], "method": texts.analysis(run.kind, lang)["method"], "method_version": run.method_version,
+            "title": texts.analysis(run.kind, lang)["title"] + (f": {texts.category(run.params['category'], lang).lower()}" if run.params.get("category") else ""), "question": texts.analysis(run.kind, lang)["question"], "method": texts.analysis(run.kind, lang)["method"], "method_version": run.method_version,
             "metrics": [{"label": m["label"], "value": texts.quantity(m["value"], m["unit"], lang), "kind": w.get(m["kind"], "")} for m in shown["metrics"]],
-            "charts": [x for t in shown["tables"] for x in charts(t, lang)], "tables": tables, "map": json.loads(drawn) if drawn else None, "assumptions": [a["text"] for a in shown["assumptions"]],
+            "charts": [x for t in shown["tables"] for x in charts(t, lang)], "tables": tables, "map": json.loads(drawn) if drawn else None, "assumptions": [a["text"].rstrip(".") for a in shown["assumptions"]],
             "completeness": [f"{x['label']}: {texts.quantity(x['share'] * 100, 'pct', lang)}" for x in shown["completeness"]], "run_id": str(run.id),
         })
     if "quality" in c:

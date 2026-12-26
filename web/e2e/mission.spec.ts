@@ -16,7 +16,7 @@ test('mission: sign in, two scenarios, layers, analysis, data quality, report', 
   await page.getByRole('button', { name: say('start.openDemo') }).click()
   await page.waitForURL('**/overview')
   ws = /\/w\/([^/]+)/.exec(page.url())![1]
-  await expect(page.getByText(say('overview.map')).first()).toBeVisible({ timeout: 75_000 })
+  await expect(page.getByText(say('overview.farTitle')).first()).toBeVisible({ timeout: 75_000 })
   await page.context().clearCookies()
 
   await test.step('1 and 2. sign in and open the workspace', async () => {
@@ -25,7 +25,7 @@ test('mission: sign in, two scenarios, layers, analysis, data quality, report', 
     await page.getByLabel(say('auth.password')).fill(person.password)
     await page.getByRole('button', { name: say('auth.login') }).click()
     await page.waitForURL('**/overview')
-    await expect(page.locator('.kpi').first()).toBeVisible()
+    await expect(page.locator('.choices button').first()).toBeVisible()
   })
 
   const draw = async (name: string, object: string, corners: [number, number][]) => {

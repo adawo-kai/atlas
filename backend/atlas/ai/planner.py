@@ -5,6 +5,9 @@ It recognises a fixed set of questions and says so when it does not understand, 
 import re
 from dataclasses import dataclass, field
 
+from sqlalchemy import exists, select
+
+from ..models import Dataset, Feature
 from . import tools
 
 CATEGORY_WORDS = [  # first match wins, so the more specific words stand first
@@ -54,8 +57,9 @@ def plan(question: str, ctx: tools.ToolContext) -> Plan:
     timed = {"minutes": walk} if walk else {}
     category = _category(text)
 
+    asks_people = bool(re.search(MISSING[0][1], text)) and ctx.db.scalar(select(exists().where(Dataset.workspace_id == ctx.ws.id, Dataset.active_version_id == Feature.version_id, Feature.category == "population")))
     for subject, rx in MISSING:
-        if re.search(rx, text):
+        if re.search(rx, text) and not (subject == "population" and asks_people):
             return Plan("unavailable", [("list_datasets", {})], subject)
     if re.search(r"(how (is|was|are|do you|did you).*(calculat|measur|comput)|method|explain how|как (счита|посчит|рассчит|вычисл|измер)|метод)", text):
         kind = ("scenario_comparison" if re.search(r"(scenario|сценари)", text) else "temporal_change" if re.search(r"(change|histor|измен|истори)", text)
@@ -72,6 +76,8 @@ def plan(question: str, ctx: tools.ToolContext) -> Plan:
         return Plan("detour", [("straight_or_walked", {"area": area, **timed})])
     if not category and re.search(r"(underserved|(several|many|most|multiple) (kinds of )?(services|facilities)|services at once|нескольк\w+ (вид\w+ )?(услуг|сервис)|недостаточн\w* доступн|многих услуг|сразу .*услуг)", text):
         return Plan("underserved", [("underserved_places", {"area": area, **timed})])
+    if category in ("park", "school", "healthcare") and re.search(r"(where (should|could|can|to|would)|best place|new (park|school|clinic|hospital)|\bbuild\b|где (\w+ )?(построить|постав|сделать|открыть|лучше|разместить|нужн)|лучш\w* мест|нов\w+ (парк|школ|больниц|клиник|поликлиник)|построить)", text):
+        return Plan("places", [("places_for_new", {"category": category, "area": area, **timed})])
     comparing = re.search(r"(compar|versus|\bvs\b|which district|differ|сравн|какой район|в каком районе|отлича)", text)
     if comparing and (len(named) > 1 or (not named and len(known) > 1 and re.search(r"(district|район)", text)) or (len(named) == 1 and ctx.focus_area)):
         areas = named if len(named) > 1 else [*named, "selected"]
@@ -99,6 +105,8 @@ def plan(question: str, ctx: tools.ToolContext) -> Plan:
         return Plan("green", [("analyse_area", {"kind": "green_space", "area": area})])
     if category:
         return Plan("find", [("find_objects", {"category": category, "area": area})])
+    if asks_people:
+        return Plan("overview", [("analyse_area", {"kind": "district_overview", "area": area, **timed})])
     if re.search(r"(facilit|services|объект|услуг)", text):
         return Plan("access", [("analyse_area", {"kind": "accessibility", "area": area, **timed})])
     if re.search(r"(summar|overview|describe|tell me about|brief|report|обзор|опиши|расскажи|сводк|кратко|характеристик)", text) or named or (area == "selected" and len(text) < 40):

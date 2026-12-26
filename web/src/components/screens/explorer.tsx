@@ -111,7 +111,7 @@ function SavedViews({ capture, open }: { capture: () => SavedView['state'] | nul
 function NewObject({ geometry, onClose }: { geometry: Geometry; onClose: () => void }) {
   const t = useTranslations()
   const say = useToast()
-  const kinds = geometry.type === 'Point' ? ['transit_stop', 'tree', 'school', 'healthcare', 'public_facility', 'custom'] : geometry.type === 'LineString' ? ['path', 'road', 'custom'] : ['building', 'park', 'green', 'water', 'landuse', 'public_space', 'custom']
+  const kinds = geometry.type === 'Point' ? ['transit_stop', 'tree', 'school', 'healthcare', 'public_facility', 'custom'] : geometry.type === 'LineString' ? ['path', 'road', 'transit_route', 'custom'] : ['building', 'park', 'green', 'water', 'landuse', 'public_space', 'custom']
   const [category, setCategory] = useState(kinds[0])
   const [name, setName] = useState('')
   const [note, setNote] = useState('')

@@ -29,7 +29,7 @@ MAX_CHANGES = 500
 Label = Annotated[str, Field(max_length=300)]
 SHAPES = {  # what can be drawn for a category
     **dict.fromkeys(("building", "park", "green", "water", "landuse"), ("Polygon", "MultiPolygon")), **dict.fromkeys(("road", "path"), ("LineString", "MultiLineString")),
-    **dict.fromkeys(("transit_stop", "tree"), ("Point",)),
+    **dict.fromkeys(("transit_stop", "tree"), ("Point",)), "transit_route": ("LineString", "MultiLineString"), "population": (),  # people are data, a plan does not draw them
 }
 ANY = ("Point", "LineString", "Polygon", "MultiPolygon", "MultiLineString")
 

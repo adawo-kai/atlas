@@ -46,7 +46,7 @@ class Args(BaseModel):
 
 
 AREA_HELP = "Name of a mapped district, 'selected' for the area chosen on the screen, or null for the whole workspace"
-Category = Literal["building", "road", "path", "park", "green", "water", "landuse", "school", "healthcare", "public_facility", "transit_stop", "public_space", "boundary", "tree", "custom"]
+Category = Literal["building", "road", "path", "park", "green", "water", "landuse", "school", "healthcare", "public_facility", "transit_stop", "public_space", "boundary", "tree", "custom", "population", "transit_route"]
 Service = Literal["school", "healthcare", "park", "public_facility", "transit_stop", "public_space"]
 
 
@@ -94,6 +94,11 @@ class TimedArea(Args):
 
 class UnderservedArgs(TimedArea):
     missing: int = Field(2, ge=1, le=6, description="How many kinds of services must be out of reach")
+
+
+class PlacesArgs(TimedArea):
+    category: Literal["park", "school", "healthcare"]
+    places: int = Field(5, ge=1, le=10, description="How many places to find")
 
 
 class TwoScenariosArgs(Args):
@@ -254,6 +259,10 @@ def underserved_places(ctx: ToolContext, a: UnderservedArgs) -> dict:
     return analyse(ctx, "underserved", {"area": area_spec(ctx, a.area), "minutes": a.minutes, "missing": a.missing})
 
 
+def places_for_new(ctx: ToolContext, a: PlacesArgs) -> dict:
+    return analyse(ctx, "site_search", {"area": area_spec(ctx, a.area), "category": a.category, "minutes": a.minutes, "places": a.places})
+
+
 def straight_or_walked(ctx: ToolContext, a: TimedArea) -> dict:
     return analyse(ctx, "detour", {"area": area_spec(ctx, a.area), "minutes": a.minutes})
 
@@ -294,6 +303,7 @@ TOOLS = {t.name: t for t in (
     Tool("compare_areas", "The same indicators for two or more districts side by side.", CompareAreasArgs, compare_areas),
     Tool("all_districts", "A profile of every mapped district: size, built-up share, green share, access to services.", TimedArea, all_districts),
     Tool("underserved_places", "Places where several kinds of services are out of walking reach at once, joined into zones.", UnderservedArgs, underserved_places),
+    Tool("places_for_new", "Free places where a new park, school or clinic would bring the most people within a walk. Results are hypothetical and say nothing about who owns the land.", PlacesArgs, places_for_new),
     Tool("straight_or_walked", "How much longer the walk along streets is than the straight line, for the nearest services.", TimedArea, straight_or_walked),
     Tool("compare_two_scenarios", "The same indicators for two planning scenarios. Results are hypothetical.", TwoScenariosArgs, compare_two_scenarios),
     Tool("compare_scenario", "What a planning scenario changes against the current state. Results are hypothetical.", ScenarioArgs, compare_scenario),

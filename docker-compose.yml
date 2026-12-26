@@ -58,6 +58,12 @@ services:
     volumes: [storage:/app/storage, backups:/app/backups, "${ATLAS_BACKUP_COPY_DIR:-backup-copy}:/app/backup-copy"]
     depends_on: { migrate: { condition: service_completed_successfully } }
     networks: [inside]
+  worker-2:
+    <<: *app
+    command: ["python", "-m", "atlas.jobs"]
+    environment: { <<: *env, ATLAS_WORKER_HELPER: "true" }
+    depends_on: { migrate: { condition: service_completed_successfully } }
+    networks: [inside]
   web:
     build: { context: ., dockerfile: docker/web.Dockerfile, args: { ATLAS_API_URL: "http://api:8010" } }
     image: atlas-web

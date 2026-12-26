@@ -61,3 +61,10 @@ export const unite = (boxes: (BBox | null)[]): BBox | null => {
   const real = boxes.filter((b): b is BBox => !!b)
   return real.length ? [Math.min(...real.map((b) => b[0])), Math.min(...real.map((b) => b[1])), Math.max(...real.map((b) => b[2])), Math.max(...real.map((b) => b[3]))] : null
 }
+
+/** A box with room around it; a single point becomes a few streets. */
+export function roomy(b: BBox | null | undefined): BBox | null {
+  if (!b) return null
+  const x = (b[0] + b[2]) / 2, y = (b[1] + b[3]) / 2, w = Math.max((b[2] - b[0]) * 0.6, 0.0045), h = Math.max((b[3] - b[1]) * 0.6, 0.003)
+  return [x - w, y - h, x + w, y + h]
+}

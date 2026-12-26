@@ -5,9 +5,9 @@ import { useRouter, useSearchParams } from 'next/navigation'
 import { useMemo, useState } from 'react'
 import { api } from '@/lib/api'
 import { useFormat } from '@/lib/format'
-import { bboxOf, unite } from '@/lib/geo'
+import { bboxOf, roomy, unite } from '@/lib/geo'
 import { useCan, useLayers, useRuns, useScenarios, useWorkspace, useWrite, useWs } from '@/lib/hooks'
-import type { BBox, Change, List, PlanDifference, PlanEvent, PlanHead, PlanStatus, Run, VersionDetail } from '@/lib/types'
+import type { Change, List, PlanDifference, PlanEvent, PlanHead, PlanStatus, Run, VersionDetail } from '@/lib/types'
 import { CityMap } from '../map'
 import { RunView } from '../result'
 import { PageHead } from '../shell'
@@ -84,12 +84,6 @@ function Side({ items, head }: { items: Change[]; head: string }) {
 }
 
 /** A single small house still needs its street around it: at least about 700 m across. */
-function roomy(b: BBox | null | undefined): BBox | null {
-  if (!b) return null
-  const x = (b[0] + b[2]) / 2, y = (b[1] + b[3]) / 2, w = Math.max((b[2] - b[0]) * 0.6, 0.0045), h = Math.max((b[3] - b[1]) * 0.6, 0.003)
-  return [x - w, y - h, x + w, y + h]
-}
-
 /** Two scenarios, or two versions of one: what differs in the drawing and what differs in the figures. */
 export function PlansCompare() {
   const t = useTranslations()

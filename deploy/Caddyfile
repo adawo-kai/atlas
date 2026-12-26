@@ -1,0 +1,5 @@
+# HTTPS for ATLAS. Caddy gets and renews the certificate itself; the name must already point to this server and ports 80 and 443 must be open.
+{$ATLAS_DOMAIN} {
+	encode zstd gzip
+	reverse_proxy web:3010
+}

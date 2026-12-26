@@ -67,7 +67,7 @@ def core_metrics(env: Env, categories: list[str], minutes: int, speed: float, on
         if sub is None:
             env.limit("block_unavailable", block=name)
             continue
-        metrics += [m for m in sub.metrics if m["key"] in CORE_KEYS or m["key"] in ("access_all_share", "access_mean_categories")]
+        metrics += [m for m in sub.metrics if m["key"] in CORE_KEYS or m["key"] in ("access_all_share", "access_mean_categories", "people_total", "people_access_all_share")]
         for item in sub.limitations:
             env.limit(item["code"], **item["params"])
         for item in sub.assumptions:
@@ -92,8 +92,7 @@ def district_overview(env: Env, p: OverviewParams) -> None:
         raise AtlasError("no_data", "There is no data in this area", 422)
     env.metrics += metrics
     if access:
-        env.table("access_by_category", [("category", "category"), ("facilities", "count"), ("coverage_share", "pct"), ("median_time", "min"), ("mean_reachable", "decimal")],
-                  list(access.values()))
+        env.table("access_by_category", mobility.access_columns(list(access.values())), list(access.values()))
         env.metric("threshold_time", p.minutes, "min", "assumption")
     env.geo = cells
 
@@ -113,7 +112,7 @@ def area_comparison(env: Env, p: AreasParams) -> None:
         sub = _sub(env, area=area)
         metrics, access, _ = core_metrics(sub, p.categories, p.minutes, p.speed_kmh)
         values = {"area_size": (area.m2, "m2")} | {m["key"]: (m["value"], m["unit"]) for m in metrics}
-        values |= {f"access:{c}": (r[2], "pct") for c, r in access.items()}
+        values |= {f"access:{c}": (r[2], "pct") for c, r in access.items()} | {f"people:{c}": (r[5], "pct") for c, r in access.items() if len(r) > 5}
         if area.clipped_share:
             env.limit("one_area_clipped", name=area.name or str(i + 1), pct=round(area.clipped_share * 100, 1))
         for item in sub.limitations:
@@ -186,6 +185,10 @@ def _compare(env: Env, p: ScenarioParams, before_state: State, table: str, first
         rows.append(_delta({"key": key, "unit": (x or y)["unit"], "params": (x or y).get("params")}, x and x["value"], y and y["value"]))
     for c in dict.fromkeys([*a0, *a1]):
         rows.append(_delta({"key": f"access:{c}", "unit": "pct"}, a0.get(c, [None] * 3)[2], a1.get(c, [None] * 3)[2]))
+    for c in dict.fromkeys([*a0, *a1]):
+        x, y = (side.get(c, [])[5:6] for side in (a0, a1))
+        if x and y:
+            rows.append(_delta({"key": f"people:{c}", "unit": "pct"}, x[0], y[0]))
     changed = sum(1 for r in rows if r[3] not in (None, 0))
     env.table(table, [("metric", "metric"), (first, "value"), (second, "value"), ("difference", "value"), ("change_pct", "pct")], rows)
     env.metric("metrics_changed", changed, "count")

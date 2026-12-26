@@ -28,6 +28,7 @@ class Settings(BaseSettings):
     max_features_per_import: int = 500_000
     max_vertices_per_feature: int = 200_000
     job_lease_seconds: int = 300
+    worker_helper: bool = False  # a second worker process: takes jobs, leaves cleaning up and backups to the first
     analysis_timeout_seconds: int = 120
 
     backup_key: SecretStr = SecretStr("")  # without it no archive can be opened: keep a copy outside this computer

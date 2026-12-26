@@ -13,6 +13,7 @@
   backups    list the archives
   check-backup [file]  restore an archive (the newest by default) into a separate database, compare every table and file, remove that database
   export-key <file>    save the keys to a file, for a USB stick or a password manager. Without the key no archive can be opened
+  second-disk <folder>  from now on every archive is also put into this folder on another disk; one is made at once. Restart ATLAS afterwards
   restore <file> [--replace]  restore beside the working data; with --replace (after "stop" and "db-start") it takes the place of the working data, which is renamed and kept
 
 The database is the portable PostgreSQL in .local/pgsql. With Docker use docker compose instead.
@@ -166,8 +167,10 @@ def start():
     ensure_keys()
     if PGDATA.exists():
         db_start()
-    spawn("api", [PY, "-m", "uvicorn", "atlas.main:app", "--host", "127.0.0.1", "--port", API_PORT, "--no-server-header"], BACKEND)
+    # The API keeps a quiet connection longer than the web server does. Otherwise it may close one just as the next request is sent over it, and a visitor sees an error 500.
+    spawn("api", [PY, "-m", "uvicorn", "atlas.main:app", "--host", "127.0.0.1", "--port", API_PORT, "--no-server-header", "--timeout-keep-alive", 75], BACKEND)
     spawn("worker", [PY, "-m", "atlas.jobs"], BACKEND)
+    spawn("worker-2", [PY, "-m", "atlas.jobs"], BACKEND, {"ATLAS_WORKER_HELPER": "true"})
     if not (WEB / ".next" / "BUILD_ID").exists():
         print("web: building for the first time, about a minute")
         run("npm.cmd" if WIN else "npm", "run", "build", cwd=WEB)
@@ -181,7 +184,7 @@ def start():
 
 
 def stop():
-    for name in ("web", "worker", "api"):
+    for name in ("web", "worker-2", "worker", "api"):
         pid_file = RUN / f"{name}.pid"
         if not pid_file.exists():
             continue
@@ -200,8 +203,9 @@ def stop():
 def status():
     for name, port in (("database", PGPORT), ("api", API_PORT), ("web", WEB_PORT)):
         print(f"{name}: {'running' if listening(port) else 'stopped'} on {port}")
-    pid = RUN / "worker.pid"
-    print("worker:", "running" if pid.exists() and alive(int(pid.read_text())) else "stopped")
+    for name in ("worker", "worker-2"):
+        pid = RUN / f"{name}.pid"
+        print(f"{name}:", "running" if pid.exists() and alive(int(pid.read_text())) else "stopped")
 
 
 def backup_tool(*args):
@@ -211,7 +215,37 @@ def backup_tool(*args):
     sys.exit(run(PY, "-m", "atlas.backup", *args, cwd=BACKEND, check=False).returncode)
 
 
+def disk_of(path):
+    """Number of the physical disk, because C: and D: may be parts of one. None when it cannot be told."""
+    if not WIN or not path.drive:
+        return os.stat(path.anchor).st_dev if not WIN else None
+    out = subprocess.run(["powershell", "-NoProfile", "-Command", f"(Get-Partition -DriveLetter {path.drive[0]}).DiskNumber"], capture_output=True, text=True, **QUIET).stdout.strip()
+    return int(out) if out.isdigit() else None
+
+
+def second_disk():
+    if len(sys.argv) != 3:
+        sys.exit("Name a folder on the other disk: python scripts/dev.py second-disk E:\\atlas")
+    folder = paths()[0]
+    if not Path(folder.anchor).exists():
+        sys.exit(f"There is no disk {folder.anchor}")
+    here, there = disk_of(ROOT), disk_of(folder)
+    if here is not None and here == there:
+        sys.exit(f"{folder.anchor} is a part of the same physical disk as ATLAS. If that disk breaks, the copies are lost with it. Choose an external disk or a USB stick.")
+    if there is None:
+        print("It could not be checked that this is another physical disk.")
+    folder.mkdir(parents=True, exist_ok=True)
+    env_file, line = ROOT / ".env", f"ATLAS_BACKUP_COPY_DIR={folder.as_posix()}"
+    old = env_file.read_text("utf-8").splitlines()
+    env_file.write_text("\n".join([x for x in old if not x.startswith("ATLAS_BACKUP_COPY_DIR=")] + [line]) + "\n", "utf-8")
+    print(f"Archives also go to {folder}. Making one now. Then restart ATLAS (stop, start).")
+    print("Keep the keys somewhere else, never beside the archives: python scripts/dev.py export-key <file>")
+    sys.stdout.flush()
+    backup_tool("create")
+
+
 COMMANDS = {
+    "second-disk": second_disk,
     "check-backup": lambda: backup_tool("check", *paths()), "backups": lambda: backup_tool("list"), "export-key": lambda: backup_tool("export-key", *paths()), "restore": lambda: backup_tool("restore", *paths(), *sys.argv[3:]),
     "setup": setup, "start": start, "stop": stop, "status": status, "db-start": db_start, "db-stop": db_stop, "migrate": migrate, "backup": lambda: backup_tool("create"),
     "seed": lambda: run(PY, "-m", "atlas.demo.seed", *sys.argv[2:], cwd=BACKEND),

@@ -26,7 +26,7 @@ from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 ROLES = ("owner", "admin", "planner", "analyst", "editor", "viewer")
 CATEGORIES = (
     "building", "road", "path", "park", "green", "water", "landuse", "school", "healthcare", "public_facility",
-    "transit_stop", "public_space", "boundary", "tree", "custom",
+    "transit_stop", "public_space", "boundary", "tree", "custom", "population", "transit_route",
 )
 
 

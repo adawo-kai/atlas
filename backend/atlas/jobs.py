@@ -47,6 +47,7 @@ from .reports import build as reports
 log = logging.getLogger("atlas.jobs")
 MAX_ATTEMPTS = 3
 QUICK = ("analysis", "report", "mission")  # one lane runs only these, so that a long import does not hold them up
+SHORT = ("analysis", "quality", "correction")  # and one lane of the second worker only these, because a report of a whole city takes minutes
 FAILED_UPLOAD_DAYS = 7
 BACKUP_RECORD_DAYS = 400
 TILE_DAYS = 30
@@ -274,13 +275,13 @@ def main() -> None:
     stop = threading.Event()
     for s in (signal.SIGINT, signal.SIGTERM):
         signal.signal(s, lambda *_: stop.set())
-    lanes = [threading.Thread(target=_lane, args=(kinds, stop), daemon=True) for kinds in (None, QUICK)]
+    lanes = [threading.Thread(target=_lane, args=(kinds, stop), daemon=True) for kinds in (None, SHORT if settings().worker_helper else QUICK)]
     for t in lanes:
         t.start()
     log.info("worker started, pid %s", os.getpid())
     next_cleanup = 0.0
     while not stop.is_set():
-        if time.monotonic() >= next_cleanup:
+        if not settings().worker_helper and time.monotonic() >= next_cleanup:
             try:
                 clean_up()
             except Exception:

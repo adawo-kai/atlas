@@ -1,0 +1,16 @@
+# ATLAS on the internet: docker compose -f docker-compose.yml -f deploy/https.yml up --build -d
+# .env needs ATLAS_DOMAIN and the keys, see docs/deployment.md. Paths here start at the folder of docker-compose.yml.
+services:
+  api: { environment: { ATLAS_ENV: production, ATLAS_COOKIE_SECURE: "true" } }
+  worker: { environment: { ATLAS_ENV: production, ATLAS_COOKIE_SECURE: "true" } }
+  worker-2: { environment: { ATLAS_ENV: production, ATLAS_COOKIE_SECURE: "true" } }
+  web: { environment: { ATLAS_WEB_TRUSTED_PROXIES: "10.77.0.20" } }
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    ports: ["80:80", "443:443", "443:443/udp"]
+    environment: { ATLAS_DOMAIN: "${ATLAS_DOMAIN:?the name of the site, for example atlas.example.org}" }
+    volumes: ["./deploy/Caddyfile:/etc/caddy/Caddyfile:ro", "caddy-data:/data", "caddy-config:/config"]
+    depends_on: [web]
+    networks: { inside: { ipv4_address: 10.77.0.20 } }
+volumes: { caddy-data: {}, caddy-config: {} }

@@ -12,6 +12,7 @@ from ..access import ORG, WS, Ctx, permissions_of
 from ..demo.build import new_demo_workspace
 from ..errors import AtlasError, not_found
 from ..geo import crs
+from ..geo.effective import city_border
 from ..models import AnalysisRun, AuditLog, Dataset, DatasetVersion, Job, Membership, Report, Scenario, User, Workspace, WorkspaceMember
 from .common import Body, Limit, Name, Offset, Patch, Text, edits, iso, page
 
@@ -135,13 +136,10 @@ def overview(ctx: WS()):
     db, ws = ctx.db, ctx.workspace.id
     count = lambda model: db.scalar(select(func.count()).select_from(model).where(model.workspace_id == ws))  # noqa: E731
     latest = {}
-    # Where the outline of the city is mapped, "the whole city" is what lies inside it, not the margin around it that the workspace holds as well.
-    city = db.execute(text("""with b as (select f.id, f.name, f.geom from features f join datasets d on d.active_version_id = f.version_id
-            where d.workspace_id = :ws and f.category = 'boundary' and f.name is not null and ST_Dimension(f.geom) = 2)
-        select a.id, a.name from b a where (select count(*) from b x where x.id <> a.id and ST_Area(a.geom) > ST_Area(x.geom) and ST_Intersects(a.geom, x.geom)
-            and ST_Area(ST_Intersection(a.geom, x.geom)) > 0.9 * ST_Area(x.geom)) >= 2 order by ST_Area(a.geom) desc limit 1"""), {"ws": ws}).first()
-    area = AnalysisRun.params["area"]
-    whole = area["id"].astext == str(city.id) if city else func.coalesce(area["type"].astext, "workspace") == "workspace"
+    city = city_border(db, ctx.workspace)
+    params = AnalysisRun.params["area"]
+    # Results made before "all" meant the city itself were about more than the city; the name of the measured area tells them apart.
+    whole = (AnalysisRun.result["area"]["name"].astext == city.name) & (func.coalesce(params["type"].astext, "workspace") == "workspace") | (params["id"].astext == str(city.id)) if city else func.coalesce(params["type"].astext, "workspace") == "workspace"
     for kind in ("district_overview", "building_density", "green_space", "accessibility", "temporal_change"):
         run = db.scalar(select(AnalysisRun).where(AnalysisRun.workspace_id == ws, AnalysisRun.kind == kind, AnalysisRun.status == "succeeded", AnalysisRun.scenario_version_id.is_(None),
                                                   whole).order_by(AnalysisRun.created_at.desc()).limit(1))

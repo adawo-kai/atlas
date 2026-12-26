@@ -13,4 +13,4 @@ COPY backend/ ./
 RUN useradd --system --uid 10001 atlas && mkdir -p /app/storage /app/backups /app/backup-copy && chown atlas /app/storage /app/backups /app/backup-copy
 USER atlas
 EXPOSE 8010
-CMD ["uvicorn", "atlas.main:app", "--host", "0.0.0.0", "--port", "8010", "--no-server-header"]
+CMD ["uvicorn", "atlas.main:app", "--host", "0.0.0.0", "--port", "8010", "--no-server-header", "--timeout-keep-alive", "75"]

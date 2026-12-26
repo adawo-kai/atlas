@@ -43,12 +43,22 @@ class Area:
         return self.metric.area
 
 
+def city_border(db: Session, ws: Workspace):
+    """The mapped outline of the city: the largest named one that holds at least two others. None where only districts or nothing are mapped."""
+    return db.execute(text("""with b as materialized (select f.id, f.name, f.geom from features f join datasets d on d.active_version_id = f.version_id
+            where d.workspace_id = :ws and f.category = 'boundary' and f.name is not null and ST_Dimension(f.geom) = 2)
+        select a.id, a.name, a.geom::geometry geom from b a where (select count(*) from b x where x.id <> a.id and ST_Area(a.geom) > ST_Area(x.geom) and ST_Intersects(a.geom, x.geom)
+            and ST_Area(ST_Intersection(a.geom, x.geom)) > 0.9 * ST_Area(x.geom)) >= 2 order by ST_Area(a.geom) desc limit 1""").columns(geom=Feature.geom.type), {"ws": ws.id}).first()
+
+
 def resolve_area(db: Session, ws: Workspace, spec: dict | None) -> Area:
     spec = spec or {"type": "workspace"}
     extent = to_shape(ws.extent)
     name = None
     if spec["type"] == "workspace":
-        geom = extent
+        # The workspace also holds a margin around the city, so that what stands just behind the border is known. "All" means the city itself.
+        city = city_border(db, ws)
+        geom, name = (to_shape(city.geom), city.name) if city else (extent, None)
     elif spec["type"] == "feature":
         row = db.execute(select(Feature.geom, Feature.name).join(DatasetVersion, DatasetVersion.id == Feature.version_id)
                          .join(Dataset, Dataset.id == DatasetVersion.dataset_id)

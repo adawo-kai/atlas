@@ -47,8 +47,24 @@ Any other city works the same way: the first number is its relation in OpenStree
 
 - The four districts in OpenStreetMap cover 231 km² of the 408.8 km² of the city. The rest belongs to no mapped district, so figures by district do not add up to the city.
 - The file of 2021 had no checksum on the server, the file of 2026 matched its checksum.
-- "Whole city area" in the choice of a study area includes the margin. For the city itself choose "город Бишкек"; the start screen does that.
+- "Whole city" in the choice of a study area means the border of the city when it is mapped. The margin only serves to count services just behind the border.
 - 125 parks in the city are what people have mapped as parks; many green yards are not mapped.
+
+## Residents (WorldPop)
+
+- **Source.** WorldPop, University of Southampton, R2025A v1, year 2026, cells of about 100 m, "constrained" (people only where buildings are). Licence CC BY 4.0. File: `https://data.worldpop.org/GIS/Population/Global_2015_2030/R2025A/2026/KGZ/v1/100m/constrained/kgz_pop_2026_CN_100m_R2025A_v1.tif`.
+- **It is a model, not a census.** The cells of the city add up to 1,364,121 people; the statistics committee gave 1,382,500 for 1 October 2026 (24.kg). Close for the city, but a single cell may be far off.
+- **How it is used.** People of a cell are spread over its dwellings in proportion to floor area. Where the number of floors is not mapped (82% of the built area), the median of similar buildings is taken. People of cells without a dwelling go to the nearest one within 300 m, the rest is not counted: 27,922 in the whole area. After that 1,345,492 people live in the buildings inside the border.
+- **What it is not.** No names, no ages, nothing about a household. Only a number for a cell of 100 m.
+
+```
+uv run --no-project --with rasterio --with shapely python scripts/osm_city/extra.py people <folder> <population.tif> 2026-07-01
+python scripts/osm_city/extra.py add <folder> "Бишкек, весь город"
+```
+
+## Bus lines
+
+No open timetable of Bishkek was found: no GTFS in the Mobility Database or in Transitous. OpenStreetMap has 33 lines, most of them old minibuses without direction or interval. Only two that look current and are drawn as one unbroken line are loaded, № 1 and № 145, as an example (№ 2 is in five pieces). **They are not the network of the city.** Their course has been changed for street repairs in 2026. A file with real lines (GeoJSON, lines with `route=bus` and, if known, `interval` in minutes) can be imported in the Data Center at any time.
 
 ## Outside map backgrounds
 

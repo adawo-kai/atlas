@@ -24,11 +24,11 @@ from . import importer
 
 MAX_STORED_ERRORS = 2000
 GROUPS = {
-    **dict.fromkeys(("building", "landuse", "boundary", "public_facility", "school", "healthcare", "public_space"), "urban"),
-    **dict.fromkeys(("road", "path", "transit_stop"), "mobility"), **dict.fromkeys(("park", "green", "water", "tree"), "environment"),
+    **dict.fromkeys(("building", "landuse", "boundary", "public_facility", "school", "healthcare", "public_space", "population"), "urban"),
+    **dict.fromkeys(("road", "path", "transit_stop", "transit_route"), "mobility"), **dict.fromkeys(("park", "green", "water", "tree"), "environment"),
 }
 # Bottom to top: areas, lines, points.
-ORDER = ["landuse", "green", "park", "water", "boundary", "public_space", "building", "road", "path", "custom", "tree", "transit_stop", "public_facility", "healthcare", "school"]
+ORDER = ["population", "landuse", "green", "park", "water", "boundary", "public_space", "building", "road", "path", "custom", "transit_route", "tree", "transit_stop", "public_facility", "healthcare", "school"]
 INSERT = text("""insert into features(id, version_id, category, kind, name, source_ref, props, origin, geom, created_by)
     values (gen_random_uuid(), :v, :category, :kind, :name, :ref, cast(:props as jsonb), 'imported', ST_GeomFromWKB(:geom, 4326), :user)""")
 
@@ -138,5 +138,5 @@ def add_layers(db: Session, ws: Workspace, dataset: Dataset, categories: list[st
     for c in categories:
         if c not in have:
             db.add(Layer(workspace_id=ws.id, dataset_id=dataset.id, name=dataset.name, group=GROUPS.get(c, "custom"), category=c, style={},
-                         position=ORDER.index(c) * 10 if c in ORDER else 95, visible=c not in ("landuse", "boundary", "transit_stop", "public_facility")))
+                         position=ORDER.index(c) * 10 if c in ORDER else 95, visible=c not in ("population", "landuse", "boundary", "transit_stop", "public_facility")))
     db.flush()

@@ -464,6 +464,8 @@ def classify(props: dict) -> tuple[str, str | None]:
         return "public_facility", "museum"
     if p.get("highway") == "bus_stop" or p.get("public_transport") == "platform":
         return "transit_stop", "bus_stop" if p.get("highway") == "bus_stop" else "platform"
+    if p.get("route") in ("bus", "trolleybus", "minibus", "share_taxi", "tram"):
+        return "transit_route", p["route"]
     if p.get("boundary") == "administrative":
         return "boundary", f"admin_level_{p.get('admin_level', '')}".rstrip("_")
     if "building" in p and p["building"] != "no":
