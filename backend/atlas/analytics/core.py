@@ -211,11 +211,11 @@ class Origins:
 
 def origins(env: Env, grid: Grid) -> Origins:
     if env.load("eff_origin", ["building"]):
-        rows = env.q(f"""select ST_X(p), ST_Y(p) from (select ST_PointOnSurface(geom) p, id from eff_origin where ST_Dimension(geom) = 2) b
-                         where ST_Intersects(p, {AREA}) order by id""").all()
+        rows = env.q(f"""select ST_AsBinary(p) from (select ST_PointOnSurface(geom) p, id from eff_origin where ST_Dimension(geom) = 2) b
+                         where ST_Intersects(p, {AREA}) order by id""").scalars().all()
         if rows:
             env.limit("buildings_not_people")
-            return Origins(np.array(rows, dtype=float), True)
+            return Origins(shapely.get_coordinates(shapely.from_wkb(rows)), True)
     env.limit("no_buildings_cells_used")
     return Origins(shapely.get_coordinates(shapely.point_on_surface(grid.cells)), False)
 

@@ -4,7 +4,7 @@ import { useParams, useRouter } from 'next/navigation'
 import { useState, type FormEvent } from 'react'
 import { api, download, query } from '@/lib/api'
 import { useFormat } from '@/lib/format'
-import { useCan, useErrorText, useWorkspace, useWrite, useWs } from '@/lib/hooks'
+import { useCan, useErrorText, useSeen, useWorkspace, useWrite, useWs } from '@/lib/hooks'
 import type { Dataset, List } from '@/lib/types'
 import { Comments } from '../comments'
 import { PageHead } from '../shell'
@@ -17,10 +17,11 @@ interface Row { id: string; name: string | null; category: string; kind: string 
 function Edit({ d, onClose }: { d: Dataset; onClose: () => void }) {
   const t = useTranslations()
   const save = useWrite<Record<string, unknown>>((body, b) => api(`${b}/datasets/${d.id}`, { method: 'PATCH', body }), ['datasets', 'layers'], onClose)
+  const seen = useSeen(d)
   const submit = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault()
     const form = new FormData(e.currentTarget)
-    save.mutate({ ...Object.fromEntries(['name', 'description', 'provider', 'source_url', 'license', 'attribution', 'scale_note', 'limitations'].map((k) => [k, String(form.get(k) ?? '').trim() || null])), is_synthetic: form.has('is_synthetic') })
+    save.mutate(seen.edit({ ...Object.fromEntries(['name', 'description', 'provider', 'source_url', 'license', 'attribution', 'scale_note', 'limitations'].map((k) => [k, String(form.get(k) ?? '').trim() || null])), is_synthetic: form.has('is_synthetic') }), { onError: seen.failed })
   }
   return (
     <Dialog title={t('data.edit')} onClose={onClose}>

@@ -17,10 +17,12 @@ Containers: `db` (PostGIS), `migrate` (runs once), `api`, `worker`, `web`. Only 
 3. In `.env`: `ATLAS_ENV=production` and `ATLAS_COOKIE_SECURE=true`. The API refuses to start in production without the second one. The API description is switched off in production.
 4. `ATLAS_ALLOW_REGISTRATION=false` once the owner has an account, if people should join only by invitation.
 5. Never publish the ports of the database or of the API.
-6. A daily `pg_dump` and a copy of the `storage` volume, kept on another machine. Try a restore before you need one.
+6. A daily backup on another machine. Nothing in the containers does it. For example, in the crontab of the server:
+   `15 3 * * * cd /srv/atlas && docker compose exec -T db pg_dump -U atlas_admin -Fc --exclude-table-data=tile_cache atlas > /backup/atlas-$(date +\%F).dump`
+   and a copy of the `storage` volume. This line was not tried. Archives hold personal data and secrets of two-step sign-in: keep them encrypted. Try a restore before you need one (`scripts/dev.py check-backup` shows how, on a development computer).
 7. Watch `/readyz` of the API (it checks the database), and the free space of the disk.
 
-ATLAS sends no email. Invitations are links that you pass on yourself, and a forgotten password is replaced on the server with `python -m atlas.admin reset-password`.
+ATLAS sends no email. Invitations are links that you pass on yourself, and a forgotten password is replaced on the server with `python -m atlas.admin reset-password`. For a lost phone there is `reset-two-step`: make sure first that the person is who they say.
 
 ## Updating
 

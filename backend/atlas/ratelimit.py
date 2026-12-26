@@ -9,7 +9,7 @@ from .errors import AtlasError
 
 LIMITS = {  # action: (hits, seconds); the limit of registrations comes from the settings
     "login": (10, 300), "login_ip": (60, 300), "register": (0, 3600), "import": (60, 3600), "analysis": (300, 3600),
-    "ai": (120, 3600), "report": (60, 3600), "invite": (50, 3600), "password": (10, 3600),
+    "ai": (120, 3600), "report": (60, 3600), "invite": (50, 3600), "password": (10, 3600), "code": (10, 3600),
 }
 
 

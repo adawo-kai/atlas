@@ -34,6 +34,7 @@ from .models import (
     Organization,
     RateBucket,
     Report,
+    TileCache,
     UserSession,
     Workspace,
 )
@@ -43,6 +44,7 @@ log = logging.getLogger("atlas.jobs")
 MAX_ATTEMPTS = 3
 QUICK = ("analysis", "report", "mission")  # one lane runs only these, so that a long import does not hold them up
 FAILED_UPLOAD_DAYS = 7
+TILE_DAYS = 30
 
 
 class LeaseLost(Exception):
@@ -192,11 +194,12 @@ def run_pending_jobs(kinds: tuple[str, ...] | None = None, limit: int = 100) -> 
 
 
 def clean_up() -> None:
-    """Remove what is past its time: expired sessions, rate counters, old jobs, conversations and audit records, uploads of failed imports."""
+    """Remove what is past its time: expired sessions, rate counters, old map tiles, old jobs, conversations and audit records, uploads of failed imports."""
     now = datetime.now(UTC)
     with session_scope() as db:
         db.execute(delete(UserSession).where(UserSession.expires_at < now))
         db.execute(delete(RateBucket).where(RateBucket.window < now - timedelta(days=1)))
+        db.execute(delete(TileCache).where(TileCache.created_at < now - timedelta(days=TILE_DAYS)))
         stale = select(Job).where(Job.kind == "import", Job.status == "failed", Job.finished_at < now - timedelta(days=FAILED_UPLOAD_DAYS), Job.payload.has_key("file_key"))
         for job in db.scalars(stale):
             storage.delete(job.payload["file_key"])

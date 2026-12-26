@@ -1,35 +1,60 @@
 """python -m atlas.admin reset-password <email>
+python -m atlas.admin reset-two-step <email>
 
 ATLAS sends no email, so a forgotten password is replaced by the administrator of the server, who has access to this command line.
 Prints a one-time random password. All devices of that person are signed out; the person changes the password in Settings.
+reset-two-step turns two-step sign-in off for someone who has lost the phone and the recovery codes. Make sure that it is really that person who asks.
 """
 import secrets
 import sys
 
 from sqlalchemy import delete, func, select
 
+from . import twofactor
 from .db import session_scope
 from .models import AuditLog, Membership, User, UserSession
 from .security import hash_password
 
 
+def _account(db, email: str) -> User | None:
+    return db.scalar(select(User).where(func.lower(User.email) == email.strip().lower()))
+
+
+def _record(db, user: User, action: str) -> None:
+    db.execute(delete(UserSession).where(UserSession.user_id == user.id))
+    for org_id in db.scalars(select(Membership.org_id).where(Membership.user_id == user.id)):
+        db.add(AuditLog(org_id=org_id, user_id=user.id, action=action, subject_type="user", subject_id=str(user.id), data={}))
+
+
+def reset_two_step(email: str) -> bool:
+    with session_scope() as db:
+        user = _account(db, email)
+        if user:
+            twofactor.turn_off(user)
+            _record(db, user, "user.two_step_reset")
+        return user is not None
+
+
 def reset_password(email: str) -> str | None:
     """Returns the new password, or nothing when there is no such account."""
     with session_scope() as db:
-        user = db.scalar(select(User).where(func.lower(User.email) == email.strip().lower()))
+        user = _account(db, email)
         if not user:
             return None
         password = secrets.token_urlsafe(12)
         user.password_hash = hash_password(password)
-        db.execute(delete(UserSession).where(UserSession.user_id == user.id))
-        for org_id in db.scalars(select(Membership.org_id).where(Membership.user_id == user.id)):
-            db.add(AuditLog(org_id=org_id, user_id=user.id, action="user.password_reset", subject_type="user", subject_id=str(user.id), data={}))
+        _record(db, user, "user.password_reset")
         return password
 
 
 def main() -> None:
-    if len(sys.argv) != 3 or sys.argv[1] != "reset-password":
+    if len(sys.argv) != 3 or sys.argv[1] not in ("reset-password", "reset-two-step"):
         sys.exit(__doc__)
+    if sys.argv[1] == "reset-two-step":
+        if not reset_two_step(sys.argv[2]):
+            sys.exit("There is no account with this email address.")
+        print("Two-step sign-in is off, all devices of this person are signed out.")
+        return
     password = reset_password(sys.argv[2])
     if not password:
         sys.exit("There is no account with this email address.")

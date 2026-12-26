@@ -2,7 +2,7 @@
 import { useMutation, useQuery, useQueryClient, type QueryKey } from '@tanstack/react-query'
 import { useTranslations } from 'next-intl'
 import { useParams } from 'next/navigation'
-import { useCallback } from 'react'
+import { useCallback, useState } from 'react'
 import { api, ApiError } from './api'
 import type { Area, Dataset, Job, Layer, List, Me, Run, Scenario, Workspace } from './types'
 
@@ -48,6 +48,18 @@ export function useWrite<B = void, R = unknown>(call: (body: B, base: string) =>
   })
 }
 
+type Values = Record<string, unknown>
+/** An edit form that does not replace the work of somebody else. The server gets the values the form was opened with and refuses when a field
+ *  the person changed has got another value meanwhile. After such an answer the person has seen that value, so saving once more replaces it. */
+export function useSeen(opened: object) {
+  const [seen] = useState<Values>(() => ({ ...opened }))
+  return {
+    edit: (body: Values, keys = Object.keys(body)) => ({ ...body, was: Object.fromEntries(keys.filter((k) => k in seen).map((k) => [k, seen[k] ?? null])) }),
+    saw: (values: object) => { Object.assign(seen, values) },
+    failed: (error: unknown) => { if (error instanceof ApiError && error.code === 'changed_elsewhere') Object.assign(seen, error.details.now) },
+  }
+}
+
 /** Error text in the language of the person; the server message is the fallback. */
 export function useErrorText() {
   const t = useTranslations()
@@ -56,6 +68,7 @@ export function useErrorText() {
       if (!(error instanceof ApiError)) return t('errors.unknown')
       const fields = (error.details.fields as { field: string; message: string }[] | undefined)?.map((f) => `${f.field}: ${f.message}`).join('; ')
       if (error.code === 'validation_error' && fields) return `${t('errors.validation_error')} ${fields}`
+      if (error.code === 'changed_elsewhere') return t('errors.changed_elsewhere', { now: Object.values((error.details.now ?? {}) as Values).map((v) => (v === null || v === '' ? t('common.empty') : `«${String(v).slice(0, 120)}»`)).join(', ') })
       return t.has(`errors.${error.code}`) ? t(`errors.${error.code}`) : error.message
     },
     [t],

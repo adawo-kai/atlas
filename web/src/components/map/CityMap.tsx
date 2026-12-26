@@ -95,6 +95,7 @@ export function CityMap(props: Props) {
       const order = (type: string) => (type === 'circle' ? 0 : type === 'line' ? 1 : 2)
       const found = m.queryRenderedFeatures([[e.point.x - d, e.point.y - d], [e.point.x + d, e.point.y + d]], { layers: ids }).sort((a, b) => order(a.layer.type) - order(b.layer.type))
       for (const x of found) {
+        if (!x.properties.id) continue // from far away objects are only a picture
         const id = String(x.properties.id), layerId = x.layer.id.split(':')[1]
         if (seen.has(id)) continue
         seen.add(id)

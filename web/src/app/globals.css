@@ -21,6 +21,7 @@ a { color: inherit; text-decoration: none; }
 .muted { color: var(--muted); }
 .small { font-size: 12px; line-height: 16px; }
 .mono { font-family: var(--mono); font-size: 12px; }
+.codes { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 6px 16px; margin: 0; padding: 0; list-style: none; font-size: 13px; }
 .link { color: var(--accent); text-underline-offset: 3px; background: none; border: 0; padding: 0; text-align: left; }
 .link:hover { text-decoration: underline; }
 .clip { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }

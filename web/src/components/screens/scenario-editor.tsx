@@ -6,7 +6,7 @@ import { useMemo, useRef, useState, type FormEvent } from 'react'
 import { api } from '@/lib/api'
 import { useFormat } from '@/lib/format'
 import { bboxOf, unite } from '@/lib/geo'
-import { useCan, useErrorText, useLayers, useRuns, useWorkspace, useWrite, useWs } from '@/lib/hooks'
+import { useCan, useErrorText, useLayers, useRuns, useSeen, useWorkspace, useWrite, useWs } from '@/lib/hooks'
 import type { Change, MapObject, Run, Scenario, ScenarioDetail, VersionDetail } from '@/lib/types'
 import { Comments } from '../comments'
 import { CityMap, type DrawMode, type MapHandle } from '../map'
@@ -26,11 +26,13 @@ function ChangeForm({ draft, onClose, onSaved, onRedraw }: { draft: Draft; onClo
     (body, b) => old ? api(`${b}/scenarios/${id}/changes/${old.id}`, { method: 'PATCH', body }) : api(`${b}/scenarios/${id}/changes`, { body: { op: draft.op, category: draft.category, target_id: draft.target?.id ?? null, ...body } }),
     ['scenarios'], (r) => onSaved(r.change),
   )
+  const seen = useSeen(old ? { name: old.name, kind: old.kind, levels: old.props.levels, note: old.props.note } : {})
   const submit = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault()
     const form = new FormData(e.currentTarget)
     const text = (k: string) => String(form.get(k) ?? '').trim() || null
-    save.mutate({ name: text('name'), kind: text('kind') ?? old?.kind ?? draft.target?.kind ?? null, props: { levels: text('levels') ? Number(text('levels')) : null, note: text('note') }, ...(draft.geometry ? { geometry: draft.geometry } : {}) })
+    const body = { name: text('name'), kind: text('kind') ?? old?.kind ?? draft.target?.kind ?? null, props: { levels: text('levels') ? Number(text('levels')) : null, note: text('note') }, ...(draft.geometry ? { geometry: draft.geometry } : {}) }
+    save.mutate(old ? seen.edit(body, ['name', 'kind', 'levels', 'note']) : body, { onError: seen.failed })
   }
   const levels = old?.props.levels ?? (draft.target?.props['building:levels'] as string | undefined) ?? ''
   return (
@@ -43,6 +45,22 @@ function ChangeForm({ draft, onClose, onSaved, onRedraw }: { draft: Draft; onClo
         {(old || draft.op === 'modify') && <div><Button icon="pen" onClick={onRedraw}>{t(draft.geometry && !old ? 'scenario.redrawn' : 'scenario.redraw')}</Button></div>}
         <ErrorNote error={save.error} />
         <div className="foot"><Button onClick={onClose}>{t('common.cancel')}</Button><Button type="submit" tone="primary" disabled={save.isPending}>{t('common.save')}</Button></div>
+      </form>
+    </Dialog>
+  )
+}
+
+function Rename({ s, onClose }: { s: Scenario; onClose: () => void }) {
+  const t = useTranslations()
+  const seen = useSeen(s)
+  const rename = useWrite<Record<string, unknown>>((body, b) => api(`${b}/scenarios/${s.id}`, { method: 'PATCH', body }), ['scenarios', 'activity'], onClose)
+  return (
+    <Dialog title={t('scenario.rename')} onClose={onClose}>
+      <form className="stack" onSubmit={(e) => { e.preventDefault(); const form = new FormData(e.currentTarget); rename.mutate(seen.edit({ name: String(form.get('name')).trim(), description: String(form.get('description') ?? '').trim() || null }), { onError: seen.failed }) }}>
+        <Input label={t('common.name')} name="name" required maxLength={160} defaultValue={s.name} autoFocus />
+        <Input label={t('scenario.goal')} name="description" maxLength={4000} defaultValue={s.description ?? ''} />
+        <ErrorNote error={rename.error} />
+        <div className="foot"><Button onClick={onClose}>{t('common.cancel')}</Button><Button type="submit" tone="primary" disabled={rename.isPending}>{t('common.save')}</Button></div>
       </form>
     </Dialog>
   )
@@ -127,7 +145,6 @@ export function ScenarioEditor() {
   const save = useWrite<void>((_, b) => api(`${b}/scenarios/${id}/save`, { body: { note: note.trim() || null } }), refresh, () => { setDialog(null); setNote(''); setVersionId(null); say(t('scenario.savedToast')) })
   const restore = useWrite<string>((v, b) => api(`${b}/scenarios/${id}/restore/${v}`, { method: 'POST' }), refresh, () => { setVersionId(null); say(t('scenario.restored')) })
   const copy = useWrite<string, Scenario>((name, b) => api(`${b}/scenarios/${id}/duplicate`, { body: { name } }), refresh, (s) => { setDialog(null); router.push(`/w/${ws.id}/scenarios/${s.id}`) })
-  const rename = useWrite<{ name: string; description: string | null }>((body, b) => api(`${b}/scenarios/${id}`, { method: 'PATCH', body }), refresh, () => setDialog(null))
   const erase = useWrite<void>((_, b) => api(`${b}/scenarios/${id}`, { method: 'DELETE' }), refresh, () => router.replace(`/w/${ws.id}/scenarios`))
   const load = useWrite<string, MapObject>((target, b) => api(`${b}/features/${target}`), [], (o) => { setDraft({ op: 'modify', category: o.category, geometry: null, target: o }); setTool(null) })
 
@@ -193,13 +210,13 @@ export function ScenarioEditor() {
       )}
       {draft && <ChangeForm key={draft.geometry ? 'drawn' : 'plain'} draft={draft} onClose={() => setDraft(null)} onSaved={(c) => { setDraft(null); if (c.warnings.length) say(t('scenario.hasWarnings', { n: c.warnings.length })) }} onRedraw={() => { setTool({ op: 'redraw', draft }); setDraft(null) }} />}
       {dialog === 'save' && <Dialog title={t('scenario.saveVersion')} onClose={() => setDialog(null)}><form className="stack" onSubmit={(e) => { e.preventDefault(); save.mutate() }}><p className="muted">{t('scenario.saveText')}</p><Input label={t('scenario.saveNote')} maxLength={300} value={note} onChange={(e) => setNote(e.target.value)} autoFocus /><ErrorNote error={save.error} /><div className="foot"><Button onClick={() => setDialog(null)}>{t('common.cancel')}</Button><Button type="submit" tone="primary" disabled={save.isPending}>{t('common.save')}</Button></div></form></Dialog>}
-      {(dialog === 'copy' || dialog === 'rename') && (
-        <Dialog title={t(`scenario.${dialog}`)} onClose={() => setDialog(null)}>
-          <form className="stack" onSubmit={(e) => { e.preventDefault(); const form = new FormData(e.currentTarget); const name = String(form.get('name')).trim(); if (dialog === 'copy') copy.mutate(name); else rename.mutate({ name, description: String(form.get('description') ?? '').trim() || null }) }}>
-            <Input label={t('common.name')} name="name" required maxLength={200} defaultValue={dialog === 'copy' ? t('scenario.copyOf', { name: s.name }) : s.name} autoFocus />
-            {dialog === 'rename' && <Input label={t('scenario.goal')} name="description" maxLength={4000} defaultValue={s.description ?? ''} />}
-            <ErrorNote error={copy.error ?? rename.error} />
-            <div className="foot"><Button onClick={() => setDialog(null)}>{t('common.cancel')}</Button><Button type="submit" tone="primary" disabled={copy.isPending || rename.isPending}>{t('common.save')}</Button></div>
+      {dialog === 'rename' && <Rename s={s} onClose={() => setDialog(null)} />}
+      {dialog === 'copy' && (
+        <Dialog title={t('scenario.copy')} onClose={() => setDialog(null)}>
+          <form className="stack" onSubmit={(e) => { e.preventDefault(); copy.mutate(String(new FormData(e.currentTarget).get('name')).trim()) }}>
+            <Input label={t('common.name')} name="name" required maxLength={160} defaultValue={t('scenario.copyOf', { name: s.name })} autoFocus />
+            <ErrorNote error={copy.error} />
+            <div className="foot"><Button onClick={() => setDialog(null)}>{t('common.cancel')}</Button><Button type="submit" tone="primary" disabled={copy.isPending}>{t('common.save')}</Button></div>
           </form>
         </Dialog>
       )}

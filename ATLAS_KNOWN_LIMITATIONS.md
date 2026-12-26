@@ -30,9 +30,9 @@ Read this before relying on a result or opening ATLAS to other people.
 ## Product
 
 - No email: invitations are links, a forgotten password is replaced on the server.
-- No two-factor sign-in, no single sign-on.
+- Two-step sign-in is a choice of each person, an organization cannot require it. The secret of the authenticator app is stored in the database as it is: who can read the database can make codes (the password is still needed). No passkeys, no single sign-on.
 - Every object drawn by hand makes a new version of its dataset. Hundreds of such edits will take space.
-- Two people do not see each other's edits live. If both change the name or description of the same thing, the later save wins without a warning.
+- Two people do not see each other's edits live. Names, descriptions and settings are protected: the second person is told what the first one wrote before it can be replaced. The shape of an object in a scenario, the order and colours of layers and saved views are not: there the later save wins.
 - Without a connected model the assistant understands a limited set of questions and says so when it does not.
 - No raster layers, no satellite images, no public transport timetables.
 - Interface languages: English and Russian.
@@ -40,7 +40,8 @@ Read this before relying on a result or opening ATLAS to other people.
 
 ## Operation
 
-- Backups are made by hand with `scripts/dev.py backup`, nothing runs on a schedule. A restore into a separate database was checked by hand on 26 December 2026 (row counts matched); it is not part of the automated tests.
+- `scripts/dev.py start` makes a backup when the last one is older than a day and keeps seven automatic ones. A computer that runs for weeks without a start gets no new ones, and a server needs its own schedule, see `docs/deployment.md`. The archives lie on the same disk and hold everything in the database, secrets of two-step sign-in included. Uploaded files are not in them.
+- `scripts/dev.py check-backup` compares numbers of rows, not every value.
 - One worker takes jobs in turn: a large import delays the jobs behind it. Start more workers to change that.
 - An upload stays in `storage/` until it is processed, a failed one for some days. ATLAS does not encrypt files or the database: use disk encryption.
 - A GeoPackage with curved geometry or with layers made as SQL views is not read; views are refused on purpose, for security.

@@ -69,16 +69,23 @@ class Network:
         nodes, d = self.attach(shapely.get_coordinates(shapely.point_on_surface(geom)))
         return nodes[nodes >= 0], d[nodes >= 0]
 
-    def _with_sources(self, groups: list[tuple[np.ndarray, np.ndarray]]) -> csr_matrix:
+    @staticmethod
+    def _with_sources(graph: csr_matrix, groups: list[tuple[np.ndarray, np.ndarray]]) -> csr_matrix:
         """The graph plus one extra node per group, connected one way to its entry nodes. Zero weights would mean 'no edge'."""
-        n, k = len(self.xy), len(groups)
-        rows = np.concatenate([np.full(len(g[0]), i) for i, g in enumerate(groups)]) if k else np.zeros(0)
-        cols = np.concatenate([g[0] for g in groups]) if k else np.zeros(0)
-        data = np.maximum(np.concatenate([g[1] for g in groups]), 0.01) if k else np.zeros(0)
-        extra = csr_matrix((data, (rows.astype(int), cols.astype(int))), shape=(k, n + k))
-        base = self.graph.copy()
+        n, k = graph.shape[0], len(groups)
+        rows = np.repeat(np.arange(k), [len(g[0]) for g in groups])
+        cols = np.concatenate([g[0] for g in groups])
+        data = np.maximum(np.concatenate([g[1] for g in groups]), 0.01)
+        extra = csr_matrix((data, (rows, cols)), shape=(k, n + k))
+        base = graph.copy()
         base.resize((n, n + k))
         return vstack([base, extra], format="csr")
+
+    @staticmethod
+    def _shortest_entries(nodes: np.ndarray, d: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        order = np.argsort(d, kind="stable")  # keep the shortest entry per node, duplicates would be summed
+        nodes, first = np.unique(nodes[order], return_index=True)
+        return nodes, d[order][first]
 
     def nearest(self, geoms: list, limit_m: float) -> np.ndarray:
         """Network distance from every node to the nearest of the geometries (inf beyond the limit)."""
@@ -86,26 +93,29 @@ class Network:
         parts = [p for p in parts if len(p[0])]
         if not parts:
             return np.full(len(self.xy), np.inf)
-        nodes = np.concatenate([p[0] for p in parts])
-        dist = np.concatenate([p[1] for p in parts])
-        order = np.argsort(dist, kind="stable")  # keep the shortest entry per node, duplicates would be summed
-        nodes, first = np.unique(nodes[order], return_index=True)
-        g = self._with_sources([(nodes, dist[order][first])])
+        g = self._with_sources(self.graph, [self._shortest_entries(*(np.concatenate(x) for x in zip(*parts)))])
         return dijkstra(g, directed=True, indices=len(self.xy), limit=limit_m)[: len(self.xy)]
 
     def count_within(self, geoms: list, limit_m: float, at: np.ndarray, extra: np.ndarray, chunk: int = 24) -> np.ndarray:
-        """How many of the geometries are within the limit of each origin (node + attachment distance)."""
+        """How many of the geometries are within the limit of each origin (node + attachment distance).
+
+        Neighbouring facilities are taken together, and only with the streets no farther than the limit in a straight line:
+        a walk of that length cannot leave them, and in a large city they are a small part of all streets."""
         out = np.zeros(len(at), dtype=int)
-        for start in range(0, len(geoms), chunk):
-            groups = []
-            for geom in geoms[start:start + chunk]:
-                nodes, d = self.entries(geom)
-                order = np.argsort(d, kind="stable")
-                nodes, first = np.unique(nodes[order], return_index=True)
-                groups.append((nodes, d[order][first]))
-            n = len(self.xy)
-            dist = dijkstra(self._with_sources(groups), directed=True, indices=np.arange(n, n + len(groups)), limit=limit_m)
-            out += (dist[:, at] + extra <= limit_m).sum(axis=0)
+        groups = [self._shortest_entries(*g) for g in map(self.entries, geoms) if len(g[0])]
+        corner = np.array([self.xy[nodes].min(axis=0) for nodes, _ in groups]).reshape(-1, 2)
+        order = np.lexsort(np.floor(corner / (3 * limit_m)).T)
+        local = np.empty(len(self.xy), dtype=int)
+        for start in range(0, len(groups), chunk):
+            part = [groups[i] for i in order[start:start + chunk]]
+            around = self.xy[np.concatenate([nodes for nodes, _ in part])]
+            near = np.flatnonzero(((self.xy >= around.min(axis=0) - limit_m) & (self.xy <= around.max(axis=0) + limit_m)).all(axis=1))
+            local.fill(-1)
+            local[near] = np.arange(len(near))
+            here = np.flatnonzero(local[at] >= 0)
+            g = self._with_sources(self.graph[near][:, near], [(local[nodes], d) for nodes, d in part])
+            dist = dijkstra(g, directed=True, indices=np.arange(len(near), len(near) + len(part)), limit=limit_m)
+            out[here] += (dist[:, local[at[here]]] + extra[here] <= limit_m).sum(axis=0)
         return out
 
     def route(self, a: tuple[float, float], b: tuple[float, float]):
@@ -128,23 +138,43 @@ class Network:
         return shapely.linestrings(np.stack([self.xy[g.row[keep]], self.xy[g.col[keep]]], axis=1))
 
 
-def _densify(line: np.ndarray) -> np.ndarray:
-    seg = np.hypot(*np.diff(line, axis=0).T)
-    pieces = [line[:1]]
-    for i, length in enumerate(seg):
-        k = max(1, int(np.ceil(length / STEP_M)))
-        t = np.arange(1, k + 1)[:, None] / k
-        pieces.append(line[i] + (line[i + 1] - line[i]) * t)
-    return np.concatenate(pieces)
+def _densify(lines: list[np.ndarray]) -> tuple[np.ndarray, np.ndarray]:
+    """Points at every vertex and every 10 m between them, for all lines at once, and the number of the line of every point."""
+    xy = np.concatenate(lines)
+    line = np.repeat(np.arange(len(lines)), [len(x) for x in lines])
+    starts = np.r_[True, np.diff(line) != 0]
+    before = np.where(starts[:, None], xy, np.roll(xy, 1, axis=0))
+    step = xy - before
+    k = np.maximum(1, np.ceil(np.hypot(*step.T) / STEP_M).astype(int))
+    t = (np.arange(k.sum()) - np.repeat(np.cumsum(k) - k, k) + 1) / np.repeat(k, k)
+    return np.repeat(before, k, axis=0) + np.repeat(step, k, axis=0) * t[:, None], np.repeat(line, k)
+
+
+def _edges(points: np.ndarray, line: np.ndarray, ids: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    joined = (line[1:] == line[:-1]) & (ids[1:] != ids[:-1])
+    return ids[:-1][joined], ids[1:][joined], np.maximum(np.hypot(*np.diff(points, axis=0).T)[joined], 0.001)
 
 
 def build(lines: list[np.ndarray], hypothetical: list[np.ndarray] = (), skipped: int = 0) -> Network:
+    xy, a, b, w = [], [], [], []
     index: dict[tuple[int, int], int] = {}
-    xy: list[tuple[float, float]] = []
-    a, b, w = [], [], []
+    if lines:
+        points, line = _densify(lines)
+        keys = np.rint(points * 100).astype(np.int64)
+        flat = keys - keys.min(axis=0)
+        _, first, ids = np.unique(flat[:, 0] * (flat[:, 1].max() + 1) + flat[:, 1], return_index=True, return_inverse=True)
+        # Nodes are numbered in the order in which the lines pass them.
+        order = np.argsort(first)
+        number = np.empty_like(order)
+        number[order] = np.arange(len(order))
+        first = first[order]
+        xy = points[first].tolist()
+        a, b, w = (x.tolist() for x in _edges(points, line, number[ids]))
+        if len(hypothetical):
+            index = {tuple(k): i for i, k in enumerate(keys[first].tolist())}
 
     def add(line) -> list[int]:
-        pts = _densify(line)
+        pts, _ = _densify([line])
         ids = []
         for x, y in pts.tolist():
             key = (round(x * 100), round(y * 100))
@@ -152,16 +182,10 @@ def build(lines: list[np.ndarray], hypothetical: list[np.ndarray] = (), skipped:
                 index[key] = len(xy)
                 xy.append((x, y))
             ids.append(index[key])
-        steps = np.hypot(*np.diff(pts, axis=0).T)
-        for i, d in enumerate(steps.tolist()):
-            if ids[i] != ids[i + 1]:
-                a.append(ids[i])
-                b.append(ids[i + 1])
-                w.append(max(d, 0.001))
+        for total, more in zip((a, b, w), _edges(pts, np.zeros(len(pts)), np.array(ids))):
+            total.extend(more.tolist())
         return ids
 
-    for line in lines:
-        add(line)
     unjoined = 0
     existing = len(xy)
     tree = cKDTree(np.array(xy)) if existing else None
@@ -215,12 +239,13 @@ def load(db: Session, state: State) -> Network:
                 return _cache[key]
     real, drawn, skipped = [], [], 0
     if table_rows:
-        for kind, props, hypothetical, wkb in db.execute(text("select kind, props, hypothetical, ST_AsBinary(geom) from eff_net where ST_Dimension(geom) = 1 order by id")):
-            if not is_walkable(kind, props or {}):
-                skipped += 1
-                continue
-            for part in shapely.get_parts(shapely.from_wkb(wkb)):
-                (drawn if hypothetical else real).append(shapely.get_coordinates(part))
+        rows = db.execute(text("select kind, props, hypothetical, ST_AsBinary(geom) wkb from eff_net where ST_Dimension(geom) = 1 order by id")).all()
+        walkable = [r for r in rows if is_walkable(r.kind, r.props or {})]
+        skipped = len(rows) - len(walkable)
+        for hypothetical, lines in ((False, real), (True, drawn)):
+            parts = shapely.get_parts(shapely.from_wkb([r.wkb for r in walkable if r.hypothetical == hypothetical]))
+            coords, owner = shapely.get_coordinates(parts, return_index=True)
+            lines.extend(np.split(coords, np.flatnonzero(np.diff(owner)) + 1) if len(parts) else [])
     net = build(real, drawn, skipped)
     if not draft:
         with _lock:

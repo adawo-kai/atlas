@@ -3,7 +3,7 @@ import type { FeatureCollection, Geometry } from 'geojson'
 export type Role = 'owner' | 'admin' | 'planner' | 'analyst' | 'editor' | 'viewer'
 export type Units = 'metric' | 'imperial'
 export interface List<T> { items: T[]; total: number; limit: number; offset: number }
-export interface User { id: string; email: string; name: string; locale: 'en' | 'ru'; units: Units; timezone: string }
+export interface User { id: string; email: string; name: string; locale: 'en' | 'ru'; units: Units; timezone: string; two_step: boolean; recovery_left: number }
 export interface Org { id: string; name: string; role: Role; permissions: string[]; default_locale: 'en' | 'ru'; retention_days?: number }
 export interface Me { user: User; organizations: Org[]; unread: number }
 export type BBox = [number, number, number, number]
@@ -85,4 +85,4 @@ export interface Evidence {
 export interface ChatMessage { id: string; role: 'user' | 'assistant'; text: string; evidence: Evidence | null; created_at: string }
 export interface Conversation { id: string; title: string; created_at: string; updated_at: string }
 export interface Comment { id: string; subject_type: string; subject_id: string; body: string; author: string | null; mine: boolean; created_at: string }
-export interface Member { user_id: string; name: string; email?: string; role: Role; you: boolean; since?: string; own_role?: Role | null; access?: boolean; fixed?: boolean }
+export interface Member { user_id: string; name: string; email?: string; role: Role; you: boolean; since?: string; own_role?: Role | null; two_step?: boolean | null; access?: boolean; fixed?: boolean }

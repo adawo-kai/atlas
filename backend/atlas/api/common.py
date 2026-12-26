@@ -1,10 +1,12 @@
 """Pieces shared by the route modules."""
 from datetime import datetime
-from typing import Annotated
+from typing import Annotated, Any
 
 from fastapi import Query
 from pydantic import AfterValidator, BaseModel, ConfigDict, StringConstraints
 from sqlalchemy import func, select
+
+from ..errors import AtlasError
 
 Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120)]
 Title = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=160)]
@@ -48,9 +50,25 @@ def page(db, query, limit: int, offset: int, show) -> dict:
     return {"items": [show(r) for r in db.execute(query.limit(limit).offset(offset)).all()], "total": total, "limit": limit, "offset": offset}
 
 
-def patch(obj, body: BaseModel) -> list[str]:
-    """Write only the fields the client sent. Returns their names."""
-    values = body.model_dump(exclude_unset=True)
-    for k, v in values.items():
-        setattr(obj, k, v)
-    return list(values)
+class Patch(Body):
+    """An edit. `was` holds the values the person saw when the form was opened. With it an edit writes only what the person changed,
+    and stops when somebody else has changed the same field meanwhile, instead of silently replacing their work."""
+    was: dict[str, Any] | None = None
+
+
+def merge(values: dict, was: dict, now: dict) -> dict:
+    """The values to write. An empty text and nothing are the same."""
+    changed = {k: v for k, v in values.items() if k not in was or (v or None) != (was[k] or None)}
+    taken = {k: now[k] for k, v in changed.items() if k in was and (now[k] or None) not in (was[k] or None, v or None)}
+    if taken:
+        raise AtlasError("changed_elsewhere", "Somebody else has changed this meanwhile", 409, {"now": taken})
+    return changed
+
+
+def edits(db, obj, body: Patch) -> dict:
+    """What an edit writes into the object. The object is read again and locked first."""
+    values = body.model_dump(exclude_unset=True, exclude={"was"})
+    if body.was is None:
+        return values
+    db.refresh(obj, with_for_update=True)
+    return merge(values, body.was, {k: getattr(obj, k) for k in values})

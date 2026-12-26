@@ -4,32 +4,50 @@ Last full run: 26 December 2026, on the development computer (Windows 11, Chrome
 
 | Check | Result |
 | --- | --- |
-| Backend tests (`pytest`, real PostGIS, separate database) | 163 passed, 0 failed, 16 s |
+| Backend tests (`pytest`, real PostGIS, separate database) | 169 passed, 0 failed, 16 to 25 s |
 | Web unit tests (`vitest`) | 18 passed |
-| Browser tests (`playwright`, whole way from registration to history) | 14 passed, 1.3 min |
+| Browser tests (`playwright`, whole way from registration to history) | 16 passed, 1.3 min |
 | `ruff`, `eslint`, `tsc`, production build | clean |
-| `npm audit` of production packages | 0 known vulnerabilities |
+| `npm audit` of production packages | 0 known vulnerabilities (first version; packages of the web app did not change since) |
+| `pip-audit` of production packages | no known vulnerabilities |
 | Every page at 1440 and 390 px: console errors, sideways scrolling | none found. English: 21 pages, before the last small fixes. Russian: 20 pages (a report was not open), 8 of them again on the final build |
 | Stop and start of everything: same data | yes |
-| Backup restored into a separate database | row counts equal |
+| `scripts/dev.py check-backup`: restored into a separate database | 29 tables, row counts equal |
 | `docker compose config` | accepted |
 
-**Not run:** container builds, CI, a live request to Claude, load with many users, other browsers, an outside penetration test, a check of Python packages against a vulnerability database.
+**Not run:** container builds, CI, a live request to Claude, other browsers, an outside penetration test.
 
 ## The twelve browser steps
 
-Registration and organization; demonstration city; sign-out and sign-in; map, layers, search, object and source; upload of GeoJSON with a broken record; building density; green space; walking access; scenario drawn, saved and compared; question answered from calculations; report in four formats; history. Plus: isolation from another organization, both languages, work on a phone.
+Registration and organization; demonstration city; sign-out and sign-in; map, layers, search, object and source; upload of GeoJSON with a broken record; building density; green space; walking access; scenario drawn, saved and compared; question answered from calculations; report in four formats; history. Plus: isolation from another organization, both languages, work on a phone, two-step sign-in with a code and with a recovery code, two people editing one field.
 
 ## Speed, one person, demonstration city (14,222 buildings)
 
 | Action | Time |
 | --- | --- |
-| Overview | 59 ms median |
-| Search by name | 24 ms |
-| 24 map tiles of one screen | 0.2 s |
-| Heaviest tile (buildings, zoom 13, 395 KB) | 277 ms |
-| Analyses, with the queue | 0.4 to 3.7 s |
-| City report, 9 pages | 8.4 s, PDF export 0.9 s |
+| Overview | 47 ms median |
+| Search by name | 16 ms |
+| 24 map tiles of one screen, one after another | 0.4 s |
+| Heaviest tile (buildings, zoom 13, 397 KB before compression), drawn before | 10 ms |
+| Analyses, with the queue | 0.4 to 3.1 s |
+| City report | 6.9 s, PDF export 1.0 s |
+
+Nine clients at once (one account, on the same computer, three rounds of the overview and 24 tiles each, then a calculation): no errors, one screen of the map 1.5 s median and 1.7 s worst, a green space calculation 1.3 s median and 1.6 s worst.
+
+## Speed, invented city of 25 by 25 km (200,000 buildings, 80,400 pieces of street)
+
+Made by `scripts/big_city.py` in the test database. Regular blocks are simpler than a real city, so real data can be slower. Sizes are before compression.
+
+| Action | Before | Now |
+| --- | --- | --- |
+| Street tile, zoom 10 | 4982 KB | 11 KB |
+| Street tile, zoom 11 | 1784 KB | 6 KB |
+| Building tile, zoom 12 | 1.3 s, 978 KB | 0.4 s the first time, then 11 ms, 336 KB |
+| Building density, whole city | 40.7 s | 9.8 s |
+| Walking access, whole city | 47.5 s | 20.1 s |
+| Coverage by services, whole city | 7.0 s | 4.4 s |
+
+The faster code was compared with the old one on the demonstration city: the same street network, the same built-up area, shares of cells equal to 3e-16, the same distances and counts.
 
 ## Security review, 26 December 2026
 

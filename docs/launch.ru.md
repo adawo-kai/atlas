@@ -16,7 +16,9 @@ python scripts\dev.py start
 
 Вернуть демо-город в исходное состояние: `python scripts\dev.py reset-demo --ru`. Удалится только организация ATLAS Demo, остальные данные останутся.
 
-Копия базы: `python scripts\dev.py backup`.
+Копия базы делается сама при запуске, если последней больше суток. Хранятся семь последних, они лежат в `.local\backups`. Сделать копию вручную: `python scripts\dev.py backup`. Проверить, что копия восстанавливается: `python scripts\dev.py check-backup`.
+
+Вход в два шага (пароль и код из приложения на телефоне) включается в «Настройки», «Профиль». Резервные коды сохраните отдельно от телефона. Если потеряны и телефон, и коды: `cd backend`, затем `.venv\Scripts\python -m atlas.admin reset-two-step почта@example.com`.
 
 Забыт пароль: `cd backend`, затем `.venv\Scripts\python -m atlas.admin reset-password почта@example.com`.
 

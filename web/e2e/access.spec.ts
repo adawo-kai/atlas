@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
+import { createHmac } from 'node:crypto'
 import { call, city, headers, newcomer, register, say, watch } from './helpers'
 
 test('a stranger sees nothing of another organization', async ({ browser }) => {
@@ -62,4 +63,71 @@ test('2. sign out and sign in', async ({ page }) => {
   await expect(page.getByRole('alert').filter({ hasText: /\w/ })).toBeVisible()
   await enter(page, person.email, person.password)
   await page.waitForURL(`**/w/${ws}/map`)
+})
+
+/** What an authenticator app shows: RFC 6238 with 30 seconds and six digits. */
+function appCode(secret: string, ahead = 0) {
+  const bits = [...secret.replace(/\s/g, '')].map((c) => 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'.indexOf(c).toString(2).padStart(5, '0')).join('')
+  const key = Buffer.from(bits.match(/.{8}/g)!.map((b) => parseInt(b, 2)))
+  const step = Buffer.alloc(8)
+  step.writeBigUInt64BE(BigInt(Math.floor(Date.now() / 30_000) + ahead))
+  const h = createHmac('sha1', key).update(step).digest()
+  return String((h.readUInt32BE(h[19] & 15) & 0x7fffffff) % 1_000_000).padStart(6, '0')
+}
+
+test('two-step sign-in: set up, sign in with the app and with a recovery code', async ({ page, browser }) => {
+  const bad = watch(page), person = newcomer()
+  await register(page, person)
+  const org = await call<{ id: string }>(page, '/organizations', { method: 'POST', data: { name: 'Safe office', default_locale: 'en' } })
+  const ws = await call<{ id: string }>(page, `/organizations/${org.id}/workspaces`, { method: 'POST', data: { name: 'Safe city', city: 'Town', bbox: [74.5, 42.8, 74.6, 42.9] } })
+  await page.goto(`/w/${ws.id}/settings`)
+  const panel = page.getByRole('region', { name: say('twoStep.title') })
+  await panel.getByLabel(say('settings.currentPassword')).fill(person.password)
+  await panel.getByRole('button', { name: say('twoStep.setUp') }).click()
+  await expect(panel.getByRole('img', { name: say('twoStep.qr') })).toBeVisible()
+  expect(await panel.getByRole('img').evaluate((i: HTMLImageElement) => i.naturalWidth)).toBeGreaterThan(100) // the page rules let the picture through
+  const secret = await panel.locator('.mono').innerText()
+  await panel.getByLabel(say('twoStep.code')).fill(appCode(secret))
+  await panel.getByRole('button', { name: say('twoStep.turnOn') }).click()
+  await expect(panel.locator('.codes li')).toHaveCount(10)
+  const recovery = await panel.locator('.codes li').first().innerText()
+  await panel.getByRole('button', { name: say('twoStep.kept') }).click()
+  await expect(panel.getByRole('button', { name: say('twoStep.turnOff') })).toBeVisible()
+
+  for (const code of [appCode(secret, 1), recovery]) {
+    const other = await (await browser.newContext()).newPage()
+    await other.goto('/login')
+    await enter(other, person.email, person.password)
+    await expect(other.getByRole('heading', { name: say('twoStep.title') })).toBeVisible()
+    await expect(other.getByRole('alert').filter({ hasText: /./ })).toHaveCount(0)
+    await other.getByLabel(say('twoStep.code')).fill('wrong')
+    await other.getByRole('button', { name: say('auth.login') }).click()
+    await expect(other.getByText(say('errors.bad_code'))).toBeVisible()
+    await other.getByLabel(say('twoStep.code')).fill(code)
+    await other.getByRole('button', { name: say('auth.login') }).click()
+    await other.waitForURL('**/w**')
+    await other.context().close()
+  }
+  await page.request.post(`/api/v1/organizations/${org.id}/delete`, { headers: headers(page), data: { name: 'Safe office' } })
+  expect(bad).toEqual([])
+})
+
+test('two people edit the same field: the second is told and keeps the text', async ({ page }) => {
+  await register(page, newcomer())
+  const org = await call<{ id: string }>(page, '/organizations', { method: 'POST', data: { name: 'Shared office', default_locale: 'en' } })
+  const ws = await call<{ id: string }>(page, `/organizations/${org.id}/workspaces`, { method: 'POST', data: { name: 'Shared city', city: 'Town', bbox: [74.5, 42.8, 74.6, 42.9] } })
+  await page.goto(`/w/${ws.id}/settings?tab=workspace`)
+  const field = page.getByLabel(say('common.description')), save = page.getByRole('button', { name: say('common.save') })
+  await field.fill('My text')
+  await call(page, `/workspaces/${ws.id}`, { method: 'PATCH', data: { description: 'Their text' } })
+  await save.click()
+  await expect(page.getByRole('alert').filter({ hasText: 'Their text' })).toBeVisible()
+  await expect(field).toHaveValue('My text')
+  expect((await call<{ description: string }>(page, `/workspaces/${ws.id}`)).description).toBe('Their text')
+  await save.click()
+  await expect(page.getByText(say('settings.saved'))).toBeVisible()
+  await field.fill('My second text') // the form remembers what it has saved itself
+  await save.click()
+  await expect.poll(async () => (await call<{ description: string }>(page, `/workspaces/${ws.id}`)).description).toBe('My second text')
+  await page.request.post(`/api/v1/organizations/${org.id}/delete`, { headers: headers(page), data: { name: 'Shared office' } })
 })

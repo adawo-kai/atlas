@@ -8,7 +8,7 @@ from pydantic import AfterValidator, StringConstraints
 from sqlalchemy import delete, func, select
 from sqlalchemy.exc import IntegrityError
 
-from .. import ratelimit
+from .. import ratelimit, twofactor
 from ..access import COOKIE, DB, CurrentUser, client_ip, permissions_of
 from ..config import settings
 from ..errors import AtlasError, not_found
@@ -30,6 +30,9 @@ def _strong(v: str) -> str:
 Password = Annotated[str, StringConstraints(min_length=10, max_length=200), AfterValidator(_strong)]
 
 
+Code = Annotated[str, StringConstraints(min_length=1, max_length=40)]
+
+
 class Register(Body):
     email: Email
     name: Name
@@ -41,6 +44,7 @@ class Register(Body):
 class Login(Body):
     email: Email
     password: Annotated[str, StringConstraints(max_length=200)]
+    code: Code | None = None  # asked for when two-step sign-in is on
 
 
 class Profile(Body):
@@ -55,6 +59,18 @@ class PasswordChange(Body):
     new: Password
 
 
+class TwoStepStart(Body):
+    password: Annotated[str, StringConstraints(max_length=200)]
+
+
+class TwoStepConfirm(Body):
+    code: Code
+
+
+class TwoStepOff(TwoStepStart):
+    code: Code
+
+
 def _start_session(db: DB, request: Request, response: Response, user: User) -> None:
     token = new_token()
     days = settings().session_days
@@ -65,7 +81,8 @@ def _start_session(db: DB, request: Request, response: Response, user: User) -> 
 def _me(db: DB, user: User) -> dict:
     rows = db.execute(select(Organization, Membership.role).join(Membership).where(Membership.user_id == user.id).order_by(Organization.name)).all()
     return {
-        "user": {"id": str(user.id), "email": user.email, "name": user.name, "locale": user.locale, "units": user.units, "timezone": user.timezone},
+        "user": {"id": str(user.id), "email": user.email, "name": user.name, "locale": user.locale, "units": user.units, "timezone": user.timezone,
+                 "two_step": user.totp_secret is not None, "recovery_left": len(user.recovery_hashes or [])},
         "organizations": [{"id": str(o.id), "name": o.name, "role": r, "permissions": permissions_of(r), "default_locale": o.default_locale} for o, r in rows],
         "unread": db.scalar(select(func.count()).select_from(Notification).where(Notification.user_id == user.id, Notification.read_at.is_(None))),
     }
@@ -120,6 +137,11 @@ def login(body: Login, request: Request, response: Response, db: DB):
     user = db.scalar(select(User).where(User.email == body.email))
     if not verify_password(body.password, user.password_hash if user else None):
         raise AtlasError("bad_credentials", "The email or the password is wrong", 401)
+    if user.totp_secret:
+        if not body.code:
+            raise AtlasError("code_required", "Enter the code of the authenticator app", 401)
+        ratelimit.hit("code", str(user.id))
+        twofactor.spend(db, user, body.code)
     _start_session(db, request, response, user)
     return _me(db, user)
 
@@ -148,11 +170,59 @@ def update_me(body: Profile, db: DB, user: CurrentUser):
 
 @router.post("/auth/password", status_code=204)
 def change_password(body: PasswordChange, request: Request, db: DB, user: CurrentUser):
-    ratelimit.hit("password", str(user.id))
-    if not verify_password(body.current, user.password_hash):
-        raise AtlasError("bad_credentials", "The current password is wrong", 403)
+    _know_password(user, body.current)
     user.password_hash = hash_password(body.new)
     db.execute(delete(UserSession).where(UserSession.user_id == user.id, UserSession.token_hash != token_hash(request.cookies[COOKIE])))
+
+
+def _record(db: DB, user: User, action: str) -> None:
+    for org_id in db.scalars(select(Membership.org_id).where(Membership.user_id == user.id)):
+        db.add(AuditLog(org_id=org_id, user_id=user.id, action=action, subject_type="user", subject_id=str(user.id), data={}))
+
+
+def _know_password(user: User, password: str) -> None:
+    ratelimit.hit("password", str(user.id))
+    if not verify_password(password, user.password_hash):
+        raise AtlasError("bad_credentials", "The current password is wrong", 403)
+
+
+@router.post("/auth/two-step")
+def two_step_start(body: TwoStepStart, db: DB, user: CurrentUser):
+    """A new secret for the authenticator app. Nothing changes until a code made with it is shown."""
+    _know_password(user, body.password)
+    if user.totp_secret:
+        raise AtlasError("two_step_on", "Two-step sign-in is already on", 409)
+    user.totp_offered = twofactor.new_secret()
+    return twofactor.offer(user.totp_offered, user.email)
+
+
+@router.post("/auth/two-step/confirm")
+def two_step_confirm(body: TwoStepConfirm, request: Request, db: DB, user: CurrentUser):
+    """Turns two-step sign-in on. The recovery codes are shown this once; all other devices are signed out."""
+    ratelimit.hit("code", str(user.id))
+    db.refresh(user, with_for_update=True)
+    if user.totp_secret or not user.totp_offered:
+        raise AtlasError("two_step_not_started", "Start again", 409)
+    step = twofactor.matching_step(user.totp_offered, "".join(body.code.split()))
+    if step is None:
+        raise AtlasError("bad_code", "The code is wrong or was already used", 403)
+    user.totp_secret, user.totp_offered, user.totp_last_step = user.totp_offered, None, step
+    codes = twofactor.new_recovery_codes(user)
+    db.execute(delete(UserSession).where(UserSession.user_id == user.id, UserSession.token_hash != token_hash(request.cookies[COOKIE])))
+    _record(db, user, "user.two_step_on")
+    return {"recovery_codes": codes}
+
+
+@router.post("/auth/two-step/off", status_code=204)
+def two_step_off(body: TwoStepOff, db: DB, user: CurrentUser):
+    _know_password(user, body.password)
+    ratelimit.hit("code", str(user.id))
+    try:
+        twofactor.spend(db, user, body.code)
+    except AtlasError as e:
+        raise AtlasError(e.code, e.message, 403) from None  # 401 would mean that the session has ended
+    twofactor.turn_off(user)
+    _record(db, user, "user.two_step_off")
 
 
 @router.get("/auth/sessions")

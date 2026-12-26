@@ -15,14 +15,14 @@ from ..access import WS, Ctx
 from ..config import settings
 from ..errors import AtlasError, not_found
 from ..models import CATEGORIES, Dataset, DatasetVersion, Feature, ImportError_, Job, User
-from .common import Body, Limit, Offset, Text, Title, Url, iso, page
+from .common import Body, Limit, Offset, Patch, Text, Title, Url, edits, iso, page
 
 router = APIRouter(prefix="/workspaces/{workspace_id}", tags=["data"])
 Short = Annotated[str, Field(max_length=200)]
 Day = Annotated[date, Field(ge=date(1800, 1, 1), le=date(2100, 1, 1))]
 
 
-class DatasetPatch(Body):
+class DatasetPatch(Patch):
     name: Title | None = None
     description: Text | None = None
     provider: Short | None = None
@@ -144,7 +144,7 @@ def dataset(dataset_id: uuid.UUID, ctx: WS()):
 @router.patch("/datasets/{dataset_id}")
 def update(dataset_id: uuid.UUID, body: DatasetPatch, ctx: WS("data.edit")):
     d = ctx.get(Dataset, dataset_id)
-    values = body.model_dump(exclude_unset=True)
+    values = edits(ctx.db, d, body)
     for k, v in values.items():
         if v is None and k in ("name", "is_synthetic"):
             continue

@@ -32,7 +32,7 @@ The browser talks to one address. The web server (`web/server.mjs`, Next.js insi
 
 ## Coordinates
 
-Stored in EPSG:4326. Every city has a metric system (its UTM zone), used for areas, lengths, grids and distances. Vector tiles are made in EPSG:3857 only for drawing.
+Stored in EPSG:4326. Every city has a metric system (its UTM zone), used for areas, lengths, grids and distances. Vector tiles are made in EPSG:3857 only for drawing; slow ones are kept in `tile_cache` by version, category and place.
 
 ## Walking distance
 
@@ -48,4 +48,4 @@ Streets and paths are cut at shared vertices into a graph. Buildings and facilit
 
 ## Security in short
 
-Argon2id passwords; sessions stored as hashes; HttpOnly SameSite cookie; own header plus Origin check against cross-site requests; Content-Security-Policy with a nonce; limits on size of requests, files, unpacked files, records and vertices; time limits on calculations; rate limits in the database; roles checked on the server; audit log. The database role of the application owns its database and nothing else.
+Argon2id passwords; optional two-step sign-in (TOTP, each code works once, recovery codes stored as hashes); sessions stored as hashes; HttpOnly SameSite cookie; own header plus Origin check against cross-site requests; Content-Security-Policy with a nonce; limits on size of requests, files, unpacked files, records and vertices; time limits on calculations; rate limits in the database; roles checked on the server; audit log. The database role of the application owns its database and nothing else.

@@ -12,7 +12,7 @@ from ..config import settings
 from ..errors import AtlasError, forbidden, not_found
 from ..models import AIUsage, AuditLog, Dataset, DatasetVersion, Invitation, Job, Membership, Organization, User, Workspace, WorkspaceMember
 from ..security import new_token, token_hash
-from .common import Body, Email, Limit, Name, Offset, iso, page
+from .common import Body, Email, Limit, Name, Offset, Patch, edits, iso, page
 
 router = APIRouter(tags=["organizations"])
 Role = Literal["admin", "planner", "analyst", "editor", "viewer"]
@@ -24,7 +24,7 @@ class NewOrganization(Body):
     default_locale: Literal["en", "ru"] = "en"
 
 
-class OrganizationPatch(Body):
+class OrganizationPatch(Patch):
     name: Name | None = None
     default_locale: Literal["en", "ru"] | None = None
     retention_days: Annotated[int, Field(ge=30, le=3650)] | None = None
@@ -67,7 +67,7 @@ def read(ctx: ORG()):
 
 @router.patch("/organizations/{org_id}")
 def update(body: OrganizationPatch, ctx: ORG("org.manage")):
-    changed = body.model_dump(exclude_unset=True, exclude_none=True)
+    changed = {k: v for k, v in edits(ctx.db, ctx.org, body).items() if v is not None}
     for k, v in changed.items():
         setattr(ctx.org, k, v)
     ctx.audit("organization.updated", ctx.org, fields=list(changed))
@@ -92,7 +92,7 @@ def remove(body: Confirm, ctx: ORG("org.manage")):
 @router.get("/organizations/{org_id}/members")
 def members(ctx: ORG()):
     rows = ctx.db.execute(select(Membership, User).join(User, User.id == Membership.user_id).where(Membership.org_id == ctx.org.id).order_by(User.name)).all()
-    return {"items": [{"user_id": str(u.id), "name": u.name, "email": u.email if ctx.can("members.manage") or u.id == ctx.user.id else None, "role": m.role, "since": iso(m.created_at), "you": u.id == ctx.user.id} for m, u in rows]}
+    return {"items": [{"user_id": str(u.id), "name": u.name, "email": u.email if ctx.can("members.manage") or u.id == ctx.user.id else None, "role": m.role, "two_step": u.totp_secret is not None if ctx.can("members.manage") else None, "since": iso(m.created_at), "you": u.id == ctx.user.id} for m, u in rows]}
 
 
 def _member(ctx: Ctx, user_id: uuid.UUID) -> Membership:

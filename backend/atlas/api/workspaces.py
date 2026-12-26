@@ -13,7 +13,7 @@ from ..demo.build import new_demo_workspace
 from ..errors import AtlasError, not_found
 from ..geo import crs
 from ..models import AnalysisRun, AuditLog, Dataset, DatasetVersion, Job, Membership, Report, Scenario, User, Workspace, WorkspaceMember
-from .common import Body, Limit, Name, Offset, Text, iso, page
+from .common import Body, Limit, Name, Offset, Patch, Text, edits, iso, page
 
 router = APIRouter(tags=["workspaces"])
 MAX_KM2 = 5000
@@ -28,7 +28,7 @@ class NewWorkspace(Body):
     visibility: Literal["org", "restricted"] = "org"
 
 
-class WorkspacePatch(Body):
+class WorkspacePatch(Patch):
     name: Name | None = None
     city: Name | None = None
     country: Annotated[str, Field(max_length=80)] | None = None
@@ -104,7 +104,7 @@ def read(ctx: WS()):
 
 @router.patch("/workspaces/{workspace_id}")
 def update(body: WorkspacePatch, ctx: WS("workspace.manage")):
-    values = {k: v for k, v in body.model_dump(exclude_unset=True).items() if v is not None or k in ("country", "description")}
+    values = {k: v for k, v in edits(ctx.db, ctx.workspace, body).items() if v is not None or k in ("country", "description")}
     for k, v in values.items():
         setattr(ctx.workspace, k, v)
     ctx.audit("workspace.updated", ctx.workspace, fields=list(values))

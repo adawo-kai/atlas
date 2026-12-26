@@ -1,11 +1,13 @@
 """Map workspace: layers, vector tiles, objects, saved views."""
+import gzip
 import json
 import math
+import time
 import uuid
 from typing import Annotated, Literal
 
 import shapely
-from fastapi import APIRouter, Response
+from fastapi import APIRouter, Request, Response
 from geoalchemy2.shape import from_shape, to_shape
 from pydantic import Field, field_validator
 from sqlalchemy import delete, func, or_, select, text
@@ -166,28 +168,53 @@ def delete_layer(layer_id: uuid.UUID, ctx: WS("map.edit")):
     ctx.db.delete(x)
 
 
-# Small shapes that would cover less than a pixel are left out at low zoom. This affects only drawing, never calculations.
+# How tiles are drawn. This affects only the picture, never calculations. Raise TILE_RULES after a change here: stored tiles of older rules are ignored.
+# From far away (zoom < 13) one object cannot be pointed at, so ids are left out and small shapes become rectangles; shapes under a pixel are not drawn.
+TILE_RULES = 2
 TILE = text("""
 with t as (select ST_TileEnvelope(:z, :x, :y) env, ST_Transform(ST_TileEnvelope(:z, :x, :y, margin => 0.03), 4326) box),
-q as (select f.id::text as id, f.name, f.kind,
+f as (select *, case when ST_Dimension(geom) > 0 then greatest(ST_XMax(geom) - ST_XMin(geom), ST_YMax(geom) - ST_YMin(geom)) end as size
+        from features, t where version_id = :v and category = :c and geom && t.box),
+q as (select case when :z >= 13 then f.id::text end as id, f.name, f.kind,
              -- The name of a large area is written once, in the tile that holds its middle, and not in every tile it crosses.
-             case when f.category in ('boundary', 'park') and ST_Contains(ST_Transform(t.env, 4326), ST_PointOnSurface(ST_Intersection(f.geom, (select extent from workspaces where id = :ws)))) then f.name end as label, case when f.category = 'building' and f.props->>'building:levels' ~ '^[0-9]{1,3}(\\.[0-9]+)?$' then (f.props->>'building:levels')::float end as levels,
-             ST_AsMVTGeom(ST_Transform(f.geom, 3857), t.env, 4096, 96, true) as geom
-        from features f, t
-       where f.version_id = :v and f.category = :c and f.geom && t.box
-         and (:px = 0 or ST_Dimension(f.geom) = 0 or greatest(ST_XMax(f.geom) - ST_XMin(f.geom), ST_YMax(f.geom) - ST_YMin(f.geom)) >= :px))
+             case when f.category in ('boundary', 'park') and ST_Contains(ST_Transform(f.env, 4326), ST_PointOnSurface(ST_Intersection(f.geom, (select extent from workspaces where id = :ws)))) then f.name end as label, case when f.category = 'building' and f.props->>'building:levels' ~ '^[0-9]{1,3}(\\.[0-9]+)?$' then (f.props->>'building:levels')::float end as levels,
+             ST_AsMVTGeom(ST_Transform(case when :z < 13 and f.size < :px * 3 and ST_Dimension(f.geom) = 2 then ST_Envelope(f.geom) else f.geom end, 3857), f.env, 4096, 96, true) as geom
+        from f where :px = 0 or f.size is null or f.size >= :px)
 select ST_AsMVT(q, 'data', 4096, 'geom') from q where geom is not null""")
+# Streets of a whole city in one tile: the pieces of a street become one line without the bends that no screen can show.
+STREETS = text("""
+with t as (select ST_TileEnvelope(:z, :x, :y) env, ST_Transform(ST_TileEnvelope(:z, :x, :y, margin => 0.03), 4326) box),
+q as (select f.name, f.kind, ST_AsMVTGeom(ST_Simplify(ST_LineMerge(ST_Collect(ST_Transform(f.geom, 3857))), 40075016 / (512 * 2.0 ^ :z) / 2), t.env, 4096, 96, true) as geom
+        from features f, t where f.version_id = :v and f.category = :c and f.geom && t.box and ST_Dimension(f.geom) = 1 group by f.kind, f.name, t.env)
+select ST_AsMVT(q, 'data', 4096, 'geom') from q where geom is not null""")
+SLOW_TILE_S = 0.05
 
 
 @router.get("/tiles/{version_id}/{category}/{z}/{x}/{y}", response_class=Response)
-def tile(version_id: uuid.UUID, category: Category, z: int, x: int, y: int, ctx: WS()):
+def tile(version_id: uuid.UUID, category: Category, z: int, x: int, y: int, request: Request, ctx: WS()):
     if not (0 <= z <= 20 and 0 <= x < 2**z and 0 <= y < 2**z):
         raise not_found("Tile")
     if not ctx.db.scalar(select(DatasetVersion.id).join(Dataset, Dataset.id == DatasetVersion.dataset_id).where(DatasetVersion.id == version_id, Dataset.workspace_id == ctx.workspace.id)):
         raise not_found("Tile")
-    pixel = 0 if z >= 14 else 360 / (512 * 2**z) * 1.2
-    data = ctx.db.execute(TILE, {"z": z, "x": x, "y": y, "v": version_id, "c": category, "px": pixel, "ws": ctx.workspace.id}).scalar()
-    return Response(bytes(data or b""), media_type="application/vnd.mapbox-vector-tile", headers={"Cache-Control": "private, max-age=300"})
+    at = {"z": z, "x": x, "y": y, "v": version_id, "c": category}
+    data = ctx.db.scalar(text("select data from tile_cache where version_id = :v and category = :c and z = :z and x = :x and y = :y and rules = :r"), at | {"r": TILE_RULES})
+    if data is None:
+        started = time.perf_counter()
+        if z < 12 and category in ("road", "path"):
+            data = ctx.db.scalar(STREETS, at)
+        else:
+            data = ctx.db.scalar(TILE, at | {"px": 0 if z >= 14 else 360 / (512 * 2**z) * 1.2, "ws": ctx.workspace.id})
+        data = gzip.compress(bytes(data or b""), 5)  # stored and sent like this, about a third of the size
+        if time.perf_counter() - started > SLOW_TILE_S:
+            # Read from the versions once more: this one may have been deleted while the tile was drawn.
+            ctx.db.execute(text("""insert into tile_cache(version_id, category, z, x, y, rules, data) select id, :c, :z, :x, :y, :r, :data from dataset_versions where id = :v for key share
+                on conflict (version_id, category, z, x, y) do update set rules = excluded.rules, data = excluded.data, created_at = now()"""), at | {"r": TILE_RULES, "data": data})
+    headers = {"Cache-Control": "private, max-age=300", "Vary": "Accept-Encoding"}
+    if "gzip" in request.headers.get("accept-encoding", ""):
+        headers["Content-Encoding"] = "gzip"
+    else:
+        data = gzip.decompress(data)
+    return Response(bytes(data), media_type="application/vnd.mapbox-vector-tile", headers=headers)
 
 
 # ——— objects

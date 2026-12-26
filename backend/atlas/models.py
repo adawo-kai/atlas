@@ -13,6 +13,7 @@ from sqlalchemy import (
     ForeignKey,
     Index,
     Integer,
+    LargeBinary,
     String,
     Text,
     UniqueConstraint,
@@ -60,6 +61,11 @@ class User(Stamped, Base):
     locale: Mapped[str] = mapped_column(String(8), default="en")
     units: Mapped[str] = mapped_column(String(8), default="metric")
     timezone: Mapped[str] = mapped_column(String(64), default="UTC")
+    # Two-step sign-in (twofactor.py). The secret is set once the person has shown a right code.
+    totp_secret: Mapped[str | None] = mapped_column(String(64))
+    totp_offered: Mapped[str | None] = mapped_column(String(64))
+    totp_last_step: Mapped[int | None] = mapped_column(BigInteger)  # a code works once
+    recovery_hashes: Mapped[list | None]
 
 
 class UserSession(Base):
@@ -192,6 +198,21 @@ class Feature(Base):
     geom = mapped_column(Geometry("GEOMETRY", 4326, spatial_index=False), nullable=False)
     created_at: Mapped[datetime] = mapped_column(server_default=func.now())
     created_by: Mapped[uuid.UUID | None] = fk("users.id", "SET NULL", index=False)
+
+
+class TileCache(Base):
+    """Ready map tiles that were slow to draw. A version never changes, so a tile is right for as long as its version exists.
+    Not written to the transaction log: after a crash the table is empty and fills itself again."""
+    __tablename__ = "tile_cache"
+    __table_args__ = {"prefixes": ["UNLOGGED"]}
+    version_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("dataset_versions.id", ondelete="CASCADE"), primary_key=True)
+    category: Mapped[str] = mapped_column(String(30), primary_key=True)
+    z: Mapped[int] = mapped_column(Integer, primary_key=True)
+    x: Mapped[int] = mapped_column(Integer, primary_key=True)
+    y: Mapped[int] = mapped_column(Integer, primary_key=True)
+    rules: Mapped[int] = mapped_column(Integer)  # TILE_RULES of the code that drew it
+    data: Mapped[bytes] = mapped_column(LargeBinary)
+    created_at: Mapped[datetime] = mapped_column(server_default=func.now())
 
 
 class ImportError_(Base):

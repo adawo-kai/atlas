@@ -5,7 +5,7 @@ import { useRouter, useSearchParams } from 'next/navigation'
 import { useState, type FormEvent } from 'react'
 import { api } from '@/lib/api'
 import { useFormat } from '@/lib/format'
-import { useCan, useErrorText, useMe, useWorkspace, useWrite } from '@/lib/hooks'
+import { useCan, useErrorText, useMe, useSeen, useWorkspace, useWrite } from '@/lib/hooks'
 import type { Activity, List, Me, Member, Org } from '@/lib/types'
 import { ActivityList } from '../activity'
 import { PageHead, setLocale } from '../shell'
@@ -59,11 +59,65 @@ function Profile() {
           <ErrorNote error={password.error} />
           <div><Button type="submit" disabled={password.isPending}>{t('settings.changePassword')}</Button></div>
         </form>
+        <TwoStep onChange={() => void sessions.refetch()} />
         <section className="panel stack"><h2>{t('settings.sessions')}</h2>
           <Load of={sessions} height={80}>{(d) => <ul className="list">{d.items.map((s) => <li key={s.id} className="row between"><span style={{ minWidth: 0 }}><span className="clip" style={{ display: 'block' }} title={s.user_agent}>{browser(s.user_agent)}</span><span className="small muted">{f.time(s.created_at)}</span></span>{s.current ? <Pill tone="positive">{t('settings.thisDevice')}</Pill> : <Button tone="danger" onClick={() => end.mutate(s.id)}>{t('settings.end')}</Button>}</li>)}</ul>}</Load>
         </section>
       </div>
     </div>
+  )
+}
+
+/** Two-step sign-in: password, then the QR code and a first code of the app, then the recovery codes, which are shown once. */
+function TwoStep({ onChange }: { onChange: () => void }) {
+  const t = useTranslations()
+  const say = useToast()
+  const client = useQueryClient()
+  const me = useMe().data!.user
+  const [codes, setCodes] = useState<string[] | null>(null)
+  const refresh = () => { void client.invalidateQueries({ queryKey: ['me'] }); onChange() }
+  const start = useMutation({ mutationFn: (password: string) => api<{ secret: string; qr: string }>('/auth/two-step', { body: { password } }) })
+  const confirm = useMutation({ mutationFn: (code: string) => api<{ recovery_codes: string[] }>('/auth/two-step/confirm', { body: { code } }), onSuccess: (r) => { setCodes(r.recovery_codes); start.reset(); refresh() } })
+  const off = useMutation({ mutationFn: (body: { password: string; code: string }) => api('/auth/two-step/off', { body }), onSuccess: () => { say(t('twoStep.isOff')); refresh() } })
+  const copy = () => void navigator.clipboard.writeText(codes!.join('\n')).then(() => say(t('members.copied')), () => say(t('members.copyFailed'), true))
+  const offer = start.data
+  return (
+    <section className="panel stack" aria-labelledby="two-step">
+      <div className="row between"><h2 id="two-step">{t('twoStep.title')}</h2><Pill tone={me.two_step ? 'positive' : ''}>{t(me.two_step ? 'twoStep.on' : 'twoStep.off')}</Pill></div>
+      {codes ? (
+        <>
+          <p>{t('twoStep.codesText')}</p>
+          <ul className="codes mono">{codes.map((c) => <li key={c}>{c}</li>)}</ul>
+          <div className="row"><Button onClick={copy}>{t('twoStep.copy')}</Button><Button tone="primary" onClick={() => setCodes(null)}>{t('twoStep.kept')}</Button></div>
+        </>
+      ) : me.two_step ? (
+        <form className="stack" onSubmit={onForm((x) => off.mutate({ password: String(x.get('password')), code: text(x, 'code') }))}>
+          <p className="muted">{t('twoStep.left', { n: me.recovery_left })}</p>
+          <Input label={t('settings.currentPassword')} name="password" type="password" autoComplete="current-password" required />
+          <Input label={t('twoStep.code')} name="code" autoComplete="one-time-code" required maxLength={40} hint={t('twoStep.codeOrRecovery')} />
+          <ErrorNote error={off.error} />
+          <div><Button type="submit" tone="danger" disabled={off.isPending}>{t('twoStep.turnOff')}</Button></div>
+        </form>
+      ) : offer ? (
+        <form className="stack" onSubmit={onForm((x) => confirm.mutate(text(x, 'code')))}>
+          <p>{t('twoStep.scan')}</p>
+          {/* The picture is made by the server from the secret and comes as a data address, so nothing is asked from outside. */}
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src={offer.qr} alt={t('twoStep.qr')} width={200} height={200} />
+          <p className="small"><span className="muted">{t('twoStep.byHand')}</span><br /><span className="mono" style={{ overflowWrap: 'anywhere' }}>{offer.secret.replace(/(.{4})/g, '$1 ').trim()}</span></p>
+          <Input label={t('twoStep.code')} name="code" inputMode="numeric" autoComplete="one-time-code" required maxLength={10} autoFocus />
+          <ErrorNote error={confirm.error} />
+          <div className="row"><Button onClick={() => { start.reset(); confirm.reset() }}>{t('common.cancel')}</Button><Button type="submit" tone="primary" disabled={confirm.isPending}>{t('twoStep.turnOn')}</Button></div>
+        </form>
+      ) : (
+        <form className="stack" onSubmit={onForm((x) => start.mutate(String(x.get('password'))))}>
+          <p className="muted">{t('twoStep.text')}</p>
+          <Input label={t('settings.currentPassword')} name="password" type="password" autoComplete="current-password" required />
+          <ErrorNote error={start.error} />
+          <div><Button type="submit" disabled={start.isPending}>{t('twoStep.setUp')}</Button></div>
+        </form>
+      )}
+    </section>
   )
 }
 const browser = (ua: string) => `${/Edg\//.test(ua) ? 'Edge' : /Firefox\//.test(ua) ? 'Firefox' : /Chrome\//.test(ua) ? 'Chrome' : /Safari\//.test(ua) ? 'Safari' : ua.split(/[ /]/)[0] || '–'}, ${/Android/.test(ua) ? 'Android' : /iPhone|iPad/.test(ua) ? 'iOS' : /Windows/.test(ua) ? 'Windows' : /Mac OS/.test(ua) ? 'macOS' : /Linux/.test(ua) ? 'Linux' : '–'}`
@@ -74,13 +128,14 @@ function WorkspaceTab() {
   const can = useCan()
   const router = useRouter()
   const ws = useWorkspace().data!
+  const seen = useSeen(ws)
   const [deleting, setDeleting] = useState(false)
-  const save = useWrite<Record<string, string | null>>((body, b) => api(b, { method: 'PATCH', body }), [''], () => say(t('settings.saved')))
+  const save = useWrite<Record<string, unknown>, object>((body, b) => api(b, { method: 'PATCH', body }), [''], (r) => { seen.saw(r); say(t('settings.saved')) })
   const remove = useWrite<string>((name, b) => api(`${b}/delete`, { body: { name } }), [], () => router.replace('/w'))
   const may = can('workspace.manage')
   return (
     <div className="stack" style={{ maxWidth: 560, gap: 24 }}>
-      <form className="panel" onSubmit={onForm((x) => save.mutate({ name: text(x, 'name'), city: text(x, 'city'), country: text(x, 'country') || null, description: text(x, 'description') || null, visibility: text(x, 'visibility') }))}>
+      <form className="panel" onSubmit={onForm((x) => save.mutate(seen.edit({ name: text(x, 'name'), city: text(x, 'city'), country: text(x, 'country') || null, description: text(x, 'description') || null, visibility: text(x, 'visibility') }), { onError: seen.failed }))}>
         <fieldset className="stack" disabled={!may}>
           <Input label={t('common.name')} name="name" required maxLength={120} defaultValue={ws.name} />
           <Input label={t('ws.city')} name="city" required maxLength={120} defaultValue={ws.city} />
@@ -98,20 +153,24 @@ function WorkspaceTab() {
   )
 }
 
+type OrgData = Org & { retention_days: number }
 function OrgTab({ org, owner }: { org: string; owner: boolean }) {
+  const data = useOrg<OrgData>(org, '')
+  return <Load of={data} height={300}>{(o) => <OrgForm org={org} owner={owner} o={o} />}</Load>
+}
+
+function OrgForm({ org, owner, o }: { org: string; owner: boolean; o: OrgData }) {
   const t = useTranslations()
   const say = useToast()
+  const seen = useSeen(o)
   const router = useRouter()
   const client = useQueryClient()
   const [deleting, setDeleting] = useState(false)
-  const data = useOrg<Org & { retention_days: number }>(org, '')
-  const save = useOrgWrite<Record<string, unknown>>(org, (body, b) => api(b, { method: 'PATCH', body }), () => say(t('settings.saved')))
+  const save = useOrgWrite<Record<string, unknown>>(org, (body, b) => api(b, { method: 'PATCH', body }), (r) => { seen.saw(r as OrgData); say(t('settings.saved')) })
   const remove = useOrgWrite<string>(org, (name, b) => api(`${b}/delete`, { body: { name } }), () => { client.clear(); router.replace('/w') })
   return (
-    <Load of={data} height={300}>
-      {(o) => (
         <div className="stack" style={{ maxWidth: 560, gap: 24 }}>
-          <form className="panel" onSubmit={onForm((x) => save.mutate({ name: text(x, 'name'), default_locale: text(x, 'default_locale'), retention_days: Number(text(x, 'retention_days')) }))}>
+          <form className="panel" onSubmit={onForm((x) => save.mutate(seen.edit({ name: text(x, 'name'), default_locale: text(x, 'default_locale'), retention_days: Number(text(x, 'retention_days')) }), { onError: seen.failed }))}>
             <fieldset className="stack" disabled={!owner}>
               <Input label={t('org.name')} name="name" required maxLength={120} defaultValue={o.name} />
               <Select label={t('org.locale')} name="default_locale" defaultValue={o.default_locale} options={[['en', 'English'], ['ru', 'Русский']]} />
@@ -123,8 +182,6 @@ function OrgTab({ org, owner }: { org: string; owner: boolean }) {
           {owner && <div><Button tone="danger" icon="trash" onClick={() => setDeleting(true)}>{t('org.delete')}</Button></div>}
           {deleting && <Confirm title={t('org.delete')} text={t('org.deleteText')} match={o.name} action={t('common.delete')} pending={remove.isPending} error={remove.error} onConfirm={() => remove.mutate(o.name)} onClose={() => setDeleting(false)} />}
         </div>
-      )}
-    </Load>
   )
 }
 
@@ -159,7 +216,7 @@ function MembersTab({ org, owner }: { org: string; owner: boolean }) {
             <thead><tr><th scope="col">{t('common.person')}</th><th scope="col">{t('auth.email')}</th><th scope="col">{t('team.role')}</th><th scope="col">{t('members.since')}</th><th scope="col"><span className="vh">{t('common.more')}</span></th></tr></thead>
             <tbody>{d.items.map((m) => {
               const locked = m.role === 'owner' && !owner
-              return <tr key={m.user_id}><td>{m.name}{m.you && <span className="muted"> ({t('team.you')})</span>}</td><td>{m.email}</td>
+              return <tr key={m.user_id}><td>{m.name}{m.you && <span className="muted"> ({t('team.you')})</span>}{m.two_step && <> <Pill tone="positive">{t('members.twoStep')}</Pill></>}</td><td>{m.email}</td>
                 <td>{locked ? t(`role.${m.role}`) : <select className="input" style={{ width: 'auto' }} value={m.role} aria-label={t('team.roleOf', { name: m.name })} onChange={(e) => role.mutate({ id: m.user_id, role: e.target.value }, { onError: (x) => say(error(x), true) })}>{(owner ? ['owner', ...ROLES] : ROLES).map((r) => <option key={r} value={r}>{t(`role.${r}`)}</option>)}</select>}</td>
                 <td style={{ whiteSpace: 'nowrap' }}>{f.day(m.since)}</td><td className="right">{!locked && <button className="link" onClick={() => setRemoving(m)}>{t(m.you ? 'members.leave' : 'members.remove')}</button>}</td></tr>
             })}</tbody>

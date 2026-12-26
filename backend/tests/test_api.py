@@ -1,5 +1,9 @@
 """The HTTP interface: sign-in, roles, isolation between organizations, files, scenarios, reports, comments."""
+import base64
+import gzip
 import json
+import math
+import time
 import uuid
 
 import pytest
@@ -7,6 +11,8 @@ import shapely
 from conftest import AREA, Person, Team, finish, ll, new_client, square
 from sqlalchemy import text
 
+from atlas import admin, twofactor
+from atlas.api import maps
 from atlas.db import new_session
 
 POINT = {"type": "Point", "coordinates": [74.5735, 42.8665]}
@@ -54,6 +60,82 @@ def test_password_guessing_is_slowed_down():
     p, http = Person(), new_client()
     codes = [http.post("/api/v1/auth/login", json={"email": p.email, "password": "wrong-password"}).status_code for _ in range(25)]
     assert codes[0] == 401 and codes[-1] == 429
+
+
+def _now():
+    return int(time.time()) // twofactor.STEP_S
+
+
+def test_codes_follow_the_standard():
+    """The test values of RFC 6238, appendix B, cut to six digits."""
+    secret = base64.b32encode(b"12345678901234567890").decode()
+    assert [twofactor.code_at(secret, t // 30) for t in (59, 1111111109, 1234567890, 20000000000)] == ["287082", "081804", "005924", "353130"]
+
+
+def test_two_step_sign_in(team):
+    p, elsewhere = team.owner, new_client()
+    login = {"email": p.email, "password": p.password}
+
+    def enter(status, code=None):
+        return _answer(new_client().post("/api/v1/auth/login", json=login | ({"code": code} if code else {})), status)
+
+    elsewhere.post("/api/v1/auth/login", json=login)
+    p.post("/auth/two-step", {"password": "wrong-password"}, 403)
+    p.post("/auth/two-step/confirm", {"code": "123456"}, 409)
+    offer = p.post("/auth/two-step", {"password": p.password}, 200)
+    now = _now()  # taken once: the next code may begin while the test runs
+    used, later = twofactor.code_at(offer["secret"], now), twofactor.code_at(offer["secret"], now + 1)
+    assert offer["secret"] in offer["uri"] and offer["qr"].startswith("data:image/svg+xml")
+    enter(200)  # an offer that was not confirmed changes nothing
+    p.post("/auth/two-step/confirm", {"code": twofactor.code_at(offer["secret"], now + 9)}, 403)
+    codes = p.post("/auth/two-step/confirm", {"code": used}, 200)["recovery_codes"]
+    assert len(set(codes)) == 10 and p.get("/auth/me")["user"]["two_step"] is True
+    assert elsewhere.get("/api/v1/auth/me").status_code == 401  # other devices are signed out
+    p.post("/auth/two-step", {"password": p.password}, 409)  # the secret of an account cannot be replaced from an open session
+
+    assert enter(401)["error"]["code"] == "code_required"
+    assert _answer(new_client().post("/api/v1/auth/login", json=login | {"password": "wrong-password", "code": codes[0]}), 401)["error"]["code"] == "bad_credentials"
+    assert enter(401, used)["error"]["code"] == "bad_code"  # the code that turned it on was used
+    enter(200, later)
+    enter(401, later)  # each code works once
+    enter(200, codes[0].upper())
+    enter(401, codes[0])
+    assert p.get("/auth/me")["user"]["recovery_left"] == 9
+    with new_session() as s:
+        stored = str(s.execute(text("select recovery_hashes from users where email = :e"), {"e": p.email}).scalar())
+    assert not any(c in stored or c.replace("-", "") in stored for c in codes)
+    p.post("/auth/two-step/off", {"password": p.password, "code": codes[0]}, 403)
+    p.post("/auth/two-step/off", {"password": p.password, "code": codes[1]}, 204)
+    enter(200)
+    actions = {a["action"] for a in p.get(f"/organizations/{team.org}/audit")["items"]}
+    assert {"user.two_step_on", "user.two_step_off"} <= actions
+
+
+def _answer(response, status):
+    assert response.status_code == status, response.text
+    return response.json()
+
+
+def test_guessing_codes_is_slowed_down():
+    p = Person()
+    secret = p.post("/auth/two-step", {"password": p.password}, 200)["secret"]
+    p.post("/auth/two-step/confirm", {"code": twofactor.code_at(secret, _now())}, 200)
+
+    def guess(code):
+        return new_client().post("/api/v1/auth/login", json={"email": p.email, "password": p.password, "code": code}).status_code
+
+    assert [guess("abcdef") for _ in range(9)][-1] == 401
+    assert guess(twofactor.code_at(secret, _now() + 1)) == 429  # even the right code has to wait now
+
+
+def test_the_server_administrator_can_turn_two_step_sign_in_off():
+    p = Person()
+    secret = p.post("/auth/two-step", {"password": p.password}, 200)["secret"]
+    p.post("/auth/two-step/confirm", {"code": "кодкод"}, 403)  # letters outside of ASCII are a wrong code, not a failure of the server
+    p.post("/auth/two-step/confirm", {"code": twofactor.code_at(secret, _now())}, 200)
+    assert admin.reset_two_step(p.email.upper()) and not admin.reset_two_step("nobody-" + p.email)
+    p.get("/auth/me", 401)
+    p.post("/auth/login", {"email": p.email, "password": p.password}, 200)
 
 
 def test_password_and_session_are_not_stored_as_text():
@@ -211,6 +293,63 @@ def test_drawn_object(team):
     p.call("DELETE", f"{team.base}/features/{find(team, 'Old park')[0]['id']}", 409)  # imported objects are not edited
 
 
+def test_an_edit_does_not_replace_the_edit_of_somebody_else(team):
+    p, base = team.owner, team.base
+    was = {"name": "Grid city", "city": "Grid", "description": None}
+    p.call("PATCH", base, json={"name": "Grid city", "city": "Grid", "description": "First", "was": was})
+    # The second person still sees the old values. The field they did not touch keeps the first edit, their own field is written.
+    second = p.call("PATCH", base, json={"name": "New name", "city": "Grid", "description": None, "was": was})
+    assert (second["name"], second["description"]) == ("New name", "First")
+    # The same field: nothing is written, and the answer says what is there now.
+    r = p.call("PATCH", base, 409, json={"name": "Third name", "description": "Third", "was": was})["error"]
+    assert r["code"] == "changed_elsewhere" and r["details"]["now"] == {"name": "New name", "description": "First"}
+    assert p.get(base)["name"] == "New name"
+    assert p.call("PATCH", base, json={"name": "Third name", "was": was | r["details"]["now"]})["name"] == "Third name"
+
+    ds = p.get(f"{base}/datasets")["items"][0]
+    p.call("PATCH", f"{base}/datasets/{ds['id']}", json={"license": "CC BY", "was": {"license": "CC0"}})
+    p.call("PATCH", f"{base}/datasets/{ds['id']}", 409, json={"license": "ODbL", "was": {"license": "CC0"}})
+    p.call("PATCH", f"/organizations/{team.org}", 409, json={"retention_days": 90, "was": {"retention_days": 30}})
+    s = p.post(f"{base}/scenarios", {"name": "Plan"})
+    p.call("PATCH", f"{base}/scenarios/{s['id']}", 409, json={"name": "Mine", "was": {"name": "Older"}})
+    c = p.post(f"{base}/scenarios/{s['id']}/changes", {"op": "add", "category": "building", "name": "House", "props": {"levels": 3}, "geometry": geo(810, 810, 20)})["change"]
+    change = f"{base}/scenarios/{s['id']}/changes/{c['id']}"
+    seen = {"name": "House", "levels": c["props"]["levels"], "note": None}
+    p.call("PATCH", change, json={"name": "House", "props": {"levels": 5}, "was": seen})
+    r = p.call("PATCH", change, json={"name": "Tall house", "props": {"levels": 3, "note": "corner"}, "was": seen})["change"]
+    assert (r["name"], r["props"]) == ("Tall house", {"levels": "5", "note": "corner"})
+    p.call("PATCH", change, 409, json={"props": {"levels": 7}, "was": seen})
+
+
+def test_slow_tiles_are_kept_and_leave_with_their_version(team, monkeypatch):
+    monkeypatch.setattr(maps, "SLOW_TILE_S", -1)
+    p, ds = team.owner, team.owner.get(f"{team.base}/datasets")["items"][0]
+    n = 2**11
+    lon, lat = shapely.get_coordinates(ll(shapely.Point(500, 500)))[0]
+    x, y = int((lon + 180) / 360 * n), int((1 - math.asinh(math.tan(math.radians(lat))) / math.pi) / 2 * n)
+    path = f"/api/v1{team.base}/tiles/{ds['active_version_id']}/road/11/{x}/{y}"
+
+    def count():
+        return _scalar("select count(*) from tile_cache where version_id = :v", v=ds["active_version_id"])
+
+    first = p.http.get(path).content
+    assert b"NS3" in first and count() == 1
+    with new_session() as s:
+        s.execute(text("update tile_cache set data = :d where version_id = :v"), {"v": ds["active_version_id"], "d": gzip.compress(b"kept")})
+        s.commit()
+    assert p.http.get(path).content == b"kept"
+    assert Team().owner.http.get(path).status_code == 404  # a ready tile is not shown to a stranger either
+    monkeypatch.setattr(maps, "TILE_RULES", maps.TILE_RULES + 1)
+    assert p.http.get(path).content == first and count() == 1
+    p.call("DELETE", f"{team.base}/datasets/{ds['id']}", 204)
+    assert count() == 0
+
+
+def _scalar(sql, **values):
+    with new_session() as s:
+        return s.execute(text(sql), values).scalar()
+
+
 def test_map_tiles(team):
     vid = team.owner.get(f"{team.base}/datasets")["items"][0]["active_version_id"]
     import math
@@ -219,6 +358,8 @@ def test_map_tiles(team):
     x, y = int((lon + 180) / 360 * 2**z), int((1 - math.asinh(math.tan(math.radians(lat))) / math.pi) / 2 * 2**z)
     r = team.owner.http.get(f"/api/v1{team.base}/tiles/{vid}/building/{z}/{x}/{y}")
     assert r.status_code == 200 and len(r.content) > 200 and "mapbox-vector-tile" in r.headers["content-type"]
+    plain = team.owner.http.get(f"/api/v1{team.base}/tiles/{vid}/building/{z}/{x}/{y}", headers={"Accept-Encoding": "identity"})
+    assert r.headers["content-encoding"] == "gzip" and "content-encoding" not in plain.headers and plain.content == r.content
     assert team.owner.http.get(f"/api/v1{team.base}/tiles/{vid}/building/{z}/-1/0").status_code in (404, 422)
 
 

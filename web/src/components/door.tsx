@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useLocale, useTranslations } from 'next-intl'
 import Link from 'next/link'
 import { useParams, useRouter, useSearchParams } from 'next/navigation'
-import { type FormEvent, type ReactNode } from 'react'
+import { useState, type FormEvent, type ReactNode } from 'react'
 import { api, ApiError } from '@/lib/api'
 import { safeNext } from '@/lib/go'
 import { useErrorText, useMe } from '@/lib/hooks'
@@ -49,16 +49,25 @@ export function Login() {
   const search = useSearchParams()
   const next = safeNext(search.get('next'))
   const enter = useEnter(next)
-  const login = useMutation({ mutationFn: (body: Record<string, string>) => api<Me>('/auth/login', { body }), onSuccess: enter })
+  // The second step appears when the server asks for it: the password was right and the account has two-step sign-in.
+  const [second, setSecond] = useState(false)
+  const login = useMutation({
+    mutationFn: ({ code, ...body }: Record<string, string>) => api<Me>('/auth/login', { body: code ? { ...body, code } : body }), onSuccess: enter,
+    onError: (e) => { if (e instanceof ApiError && e.code === 'code_required') setSecond(true) },
+  })
+  const asked = login.error instanceof ApiError && login.error.code === 'code_required'
   return (
-    <Door title={t('auth.login')}>
+    <Door title={t(second ? 'twoStep.title' : 'auth.login')} text={second ? t('twoStep.enter') : undefined}>
       <form className="stack" onSubmit={(e) => login.mutate(read(e))}>
-        <Input label={t('auth.email')} name="email" type="email" autoComplete="username" required autoFocus />
-        <Input label={t('auth.password')} name="password" type="password" autoComplete="current-password" required />
-        <ErrorNote error={login.error} />
+        <div className="stack" hidden={second}>
+          <Input label={t('auth.email')} name="email" type="email" autoComplete="username" required autoFocus />
+          <Input label={t('auth.password')} name="password" type="password" autoComplete="current-password" required />
+        </div>
+        {second && <Input label={t('twoStep.code')} name="code" autoComplete="one-time-code" required maxLength={40} hint={t('twoStep.codeOrRecovery')} autoFocus />}
+        {!asked && <ErrorNote error={login.error} />}
         <Button type="submit" tone="primary" className="big" disabled={login.isPending}>{t('auth.login')}</Button>
-        <p>{t('auth.noAccount')} <Link className="link" href={next === '/w' ? '/register' : `/register?next=${encodeURIComponent(next)}`}>{t('auth.register')}</Link></p>
-        <p className="small muted">{t('auth.forgot')}</p>
+        {second ? <p><button type="button" className="link" onClick={() => { setSecond(false); login.reset() }}>{t('common.back')}</button></p> : <><p>{t('auth.noAccount')} <Link className="link" href={next === '/w' ? '/register' : `/register?next=${encodeURIComponent(next)}`}>{t('auth.register')}</Link></p>
+        <p className="small muted">{t('auth.forgot')}</p></>}
       </form>
     </Door>
   )

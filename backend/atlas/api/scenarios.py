@@ -15,7 +15,7 @@ from ..analytics.core import check_geometry
 from ..errors import AtlasError, not_found
 from ..geo.effective import load_state, stale_targets
 from ..models import Dataset, Feature, Scenario, ScenarioChange, ScenarioVersion, User
-from .common import Body, Text, Title, iso
+from .common import Body, Patch, Text, Title, edits, iso, merge
 from .maps import Category, measures
 
 router = APIRouter(prefix="/workspaces/{workspace_id}/scenarios", tags=["scenarios"])
@@ -33,7 +33,7 @@ class NewScenario(Body):
     description: Text | None = None
 
 
-class ScenarioPatch(Body):
+class ScenarioPatch(Patch):
     name: Title | None = None
     description: Text | None = None
 
@@ -75,7 +75,7 @@ class NewChange(Body):
         return self
 
 
-class ChangePatch(Body):
+class ChangePatch(Patch):
     name: Label | None = None
     kind: Annotated[str, Field(max_length=80)] | None = None
     props: Props | None = None
@@ -214,7 +214,7 @@ def read_version(scenario_id: uuid.UUID, version_id: uuid.UUID, ctx: WS()):
 @router.patch("/{scenario_id}")
 def update(scenario_id: uuid.UUID, body: ScenarioPatch, ctx: WS("scenario.edit")):
     s = ctx.get(Scenario, scenario_id)
-    for k, v in body.model_dump(exclude_unset=True).items():
+    for k, v in edits(ctx.db, s, body).items():
         if v is not None or k == "description":
             setattr(s, k, v)
     ctx.db.flush()
@@ -322,13 +322,21 @@ def edit_change(scenario_id: uuid.UUID, change_id: uuid.UUID, body: ChangePatch,
     v, c = _change(ctx, s, change_id)
     if c.op == "remove":
         raise AtlasError("nothing_to_edit", "A removal has nothing to edit", 409)
-    sent = body.model_fields_set
-    if "name" in sent:
-        c.name = body.name
-    if "kind" in sent:
-        c.kind = body.kind
+    # The scenario is locked by _draft, so nobody else writes between this comparison and the end of the request.
+    ctx.db.refresh(c)
+    values = {k: getattr(body, k) for k in ("name", "kind") if k in body.model_fields_set}
     if body.props is not None:
-        c.props = _stored_props(body.props, {k: x for k, x in c.props.items() if k not in ("building:levels", "note")})
+        values |= {"levels": f"{body.props.levels:g}" if body.props.levels is not None else None, "note": body.props.note}
+    if body.was is not None:
+        values = merge(values, body.was, {"name": c.name, "kind": c.kind, "levels": c.props.get("building:levels"), "note": c.props.get("note")})
+    c.name, c.kind = values.get("name", c.name), values.get("kind", c.kind)
+    props = dict(c.props)
+    for key, stored in (("levels", "building:levels"), ("note", "note")):
+        if key in values:
+            props.pop(stored, None)
+            if values[key]:
+                props[stored] = values[key]
+    c.props = props
     if body.geometry is not None:
         geom = shapely.from_geojson(json.dumps(body.geometry))
         c.warnings = _check(ctx, v, c.op, c.category, geom, c.target_ref, c.id)

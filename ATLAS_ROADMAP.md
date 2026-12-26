@@ -3,12 +3,14 @@
 ## Done: first version
 The way from registration to a finished report works, see [ATLAS_PROGRESS.md](ATLAS_PROGRESS.md).
 
+## Done after it, 26 December 2026
+Faster maps and calculations for a large city; two-step sign-in; protection from overwriting the edit of somebody else; automatic backups and a command that tests a restore.
+
 ## Next: a pilot with real people
 1. Build and start the containers, deploy to a test server with HTTPS (needs the decision of the owner: it costs money and becomes public).
 2. Check with a live Claude key: quality of answers, cost, refusals.
-3. Email for invitations and password reset (needs a mail service). Two-factor sign-in.
-4. Test with several people at once and with a whole city instead of its centre.
-5. Tile cache on the server, simplified geometry for small zooms.
+3. Email for invitations and password reset (needs a mail service).
+4. Test with real data of a whole city instead of its centre.
 
 ## Then: more precise answers
 - Population data with a clear licence, so that access is counted for people and not for buildings.

@@ -2,6 +2,8 @@
 import numpy as np
 import shapely
 from pydantic import Field
+from scipy.sparse import coo_matrix
+from scipy.sparse.csgraph import connected_components
 
 from . import core
 from .core import AREA, Env, Params, collection, feature, hex_grid
@@ -45,18 +47,35 @@ def building_density(env: Env, p: DensityParams) -> None:
 
 
 def _merged(env: Env, table: str) -> np.ndarray:
-    """Union of the polygons in the table, cut to the study area, as separate parts."""
-    wkb = env.q(f"""select ST_AsBinary(ST_Union(case when ST_CoveredBy(geom, {AREA}) then geom else ST_Intersection(geom, {AREA}) end))
-                    from {table} where ST_Dimension(geom) = 2""").scalar()
-    parts = shapely.get_parts(shapely.from_wkb(bytes(wkb))) if wkb else np.zeros(0, dtype=object)
-    return parts[shapely.get_dimensions(parts) == 2] if len(parts) else parts
+    """Union of the polygons in the table, cut to the study area, as separate parts. Only polygons that touch each other are united:
+    one union of a whole city takes many times longer and gives the same."""
+    shapes = shapely.from_wkb(env.q(f"select ST_AsBinary(geom) from {table} where ST_Dimension(geom) = 2 order by id").scalars().all())
+    area = env.area.metric
+    shapely.prepare(area)
+    cut = ~shapely.covers(area, shapes)
+    shapes[cut] = shapely.intersection(shapes[cut], area)
+    shapes = shapely.get_parts(shapes)
+    shapes = shapes[shapely.area(shapes) > 0]
+    if not len(shapes):
+        return shapes
+    a, b = shapely.STRtree(shapes).query(shapes, predicate="intersects")
+    touching = a < b
+    _, group = connected_components(coo_matrix((np.ones(touching.sum()), (a[touching], b[touching])), shape=(len(shapes),) * 2), directed=False)
+    order = np.argsort(group, kind="stable")
+    bundles = np.split(shapes[order], np.flatnonzero(np.diff(group[order])) + 1)
+    parts = shapely.get_parts([x[0] if len(x) == 1 else shapely.union_all(x) for x in bundles])
+    return parts[shapely.get_dimensions(parts) == 2]
 
 
 def _covered_share(grid: core.Grid, parts: np.ndarray) -> np.ndarray:
     out = np.zeros(len(grid.cells))
     if len(parts):
         p, c = grid.tree.query(parts, predicate="intersects")
-        np.add.at(out, c, shapely.area(shapely.intersection(parts[p], grid.cells[c])))
+        cells = grid.cells[c]
+        shapely.prepare(grid.cells)
+        inside = shapely.covers(cells, parts[p])  # most buildings lie in one cell, nothing to cut
+        np.add.at(out, c[inside], shapely.area(parts[p[inside]]))
+        np.add.at(out, c[~inside], shapely.area(shapely.intersection(parts[p[~inside]], cells[~inside])))
     return out / shapely.area(grid.cells)
 
 
