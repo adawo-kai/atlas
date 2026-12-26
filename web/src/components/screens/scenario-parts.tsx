@@ -11,7 +11,7 @@ import type { Change, List, PlanDifference, PlanEvent, PlanHead, PlanStatus, Run
 import { CityMap } from '../map'
 import { RunView } from '../result'
 import { PageHead } from '../shell'
-import { Facilities } from '../workbench'
+import { DAILY, Facilities } from '../workbench'
 import { Button, Empty, ErrorNote, Input, Load, Pill, Select } from '../ui'
 
 export const STATUSES: PlanStatus[] = ['draft', 'review', 'approved', 'archived']
@@ -100,7 +100,7 @@ export function PlansCompare() {
   const plan = useWs<PlanDifference>(ready ? `/scenarios/compare?left=${left}&right=${right}` : null)
   const runs = useRuns(`kind=plans_comparison&scenario_version_id=${right || '00000000-0000-0000-0000-000000000000'}&limit=20`)
   const [minutes, setMinutes] = useState('10')
-  const [categories, setCategories] = useState<string[]>(['school', 'healthcare', 'park', 'transit_stop'])
+  const [categories, setCategories] = useState<string[]>(DAILY)
   const start = useWrite<void, Run>((_, b) => api(`${b}/analyses`, { body: { kind: 'plans_comparison', scenario_version_id: right, params: { other: left, minutes: Number(minutes), categories } } }), ['analyses', 'jobs'])
   const run = runs.data?.items.find((r) => r.params.other === left)
   // A draft goes on changing after a calculation.

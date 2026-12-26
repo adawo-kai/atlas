@@ -5,6 +5,7 @@ from pydantic import Field
 from scipy.sparse import coo_matrix
 from scipy.sparse.csgraph import connected_components
 
+from ..geo import effective
 from . import core, people
 from .core import AREA, Env, Params, collection, feature, hex_grid
 
@@ -144,9 +145,10 @@ def green_space(env: Env, p: GreenParams) -> None:
 
 
 def _category_mapped(env: Env, categories: list[str]) -> bool:
-    """True when the workspace has data of the category at all, so an empty area is a real zero."""
-    return env.q("select exists(select 1 from features where version_id = any(cast(:v as uuid[])) and category = any(:c))",
-                 v=list(env.state.versions.values()), c=categories).scalar_one()
+    """True when the workspace has data of the category or service at all, so an empty area is a real zero."""
+    asked = [(b, k) for c in categories for b, kinds in [effective.SERVICES.get(c, (c, ("*",)))] for k in kinds]
+    return env.q("""select exists(select 1 from features f join unnest(cast(:c as text[]), cast(:k as text[])) w(category, kind) on w.category = f.category and (w.kind = '*' or w.kind = coalesce(f.kind, ''))
+                    where f.version_id = any(cast(:v as uuid[])))""", v=list(env.state.versions.values()), c=[b for b, _ in asked], k=[k or "" for _, k in asked]).scalar_one()
 
 
 class DistributionParams(Params):

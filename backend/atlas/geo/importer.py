@@ -459,7 +459,11 @@ def classify(props: dict) -> tuple[str, str | None]:
     """(category, kind) from OpenStreetMap tags; anything else is 'custom'. Nothing is guessed from geometry."""
     p = {k.lower(): str(v).lower() for k, v in props.items()}
     if p.get("amenity") in _AMENITY:
-        return _AMENITY[p["amenity"]], p["amenity"]
+        category = _AMENITY[p["amenity"]]
+        if category in ("school", "healthcare") and p.get("atlas:kind"):  # a list of a city can say more than the tags of the map
+            return category, p["atlas:kind"][:80]
+        # Laboratories and dentists are mapped as clinics as well; nobody who looks for a doctor is served by them.
+        return category, p["healthcare"] if category == "healthcare" and p.get("healthcare") in ("laboratory", "dentist") else p["amenity"]
     if p.get("tourism") == "museum":
         return "public_facility", "museum"
     if p.get("highway") == "bus_stop" or p.get("public_transport") == "platform":
@@ -482,7 +486,7 @@ def classify(props: dict) -> tuple[str, str | None]:
         return "public_space", "square"
     if "landuse" in p:
         return ("green" if p["landuse"] in _GREEN_LANDUSE else "landuse"), p["landuse"][:80]
-    return "custom", None
+    return "custom", p.get("atlas:kind", "")[:80] or None
 
 
 def display_name(props: dict) -> str | None:

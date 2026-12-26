@@ -18,6 +18,7 @@ KINDS = {
     "residential": "#d9cfc0", "industrial": "#b7a9bd", "commercial": "#d8b0a4", "retail": "#e0b9ad", "construction": "#cfc9a8", "cemetery": "#a9bda5", "military": "#c6b3a5",
     "garages": "#bfc3c8", "religious": "#c9b8d6", "park": "#7fb58a", "green": "#b3d3a8", "water": "#8fbfdc", "added": "#1e7b4f", "removed": "#c4242a", "reshaped": "#a86f0c",
     "on_foot": "#1b6c80", "by_transit": "#b9d4d9",
+    "enough": "#7fb8a4", "full": "#e6bd6d", "crowded": "#cf7430", "overcrowded": "#8f1f22",
 }
 MAJOR, MINOR = ["trunk", "primary", "secondary"], ["tertiary", "residential", "unclassified"]
 AREAS = ["#1b6c80", "#a86f0c", "#2f70bb", "#1e7b4f", "#b0485e", "#5d5f60", "#7a8f1f", "#8a5a34"]

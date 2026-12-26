@@ -122,7 +122,7 @@ def test_scenario_changes_only_what_it_should(db, city):
     assert d["green_area"][2] == pytest.approx(10_000, rel=1e-3)
     assert d["park_count"] == (1, 2, 1)
     assert d["access:park"][1] > d["access:park"][0]
-    assert d["access:school"][2] == pytest.approx(0, abs=1.5)
+    assert d["access:general_school"][2] == pytest.approx(0, abs=1.5)
     assert any(x["code"] == "hypothetical" for x in out["result"]["limitations"])
     assert values(db, city, "building_density")[0] == before  # the present state is untouched
 

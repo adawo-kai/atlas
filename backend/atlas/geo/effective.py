@@ -28,6 +28,18 @@ from ..models import (
 )
 from . import crs
 
+# A service people ask about is often narrower than a category: a pharmacy is healthcare, but it is not a doctor. Each name stands for some kinds of
+# objects of one category; None is an object whose kind nobody has written, for example one drawn in a scenario.
+SERVICES: dict[str, tuple[str, tuple[str | None, ...]]] = {
+    "general_school": ("school", ("school", None)), "kindergarten": ("school", ("kindergarten",)),
+    "clinic": ("healthcare", ("hospital", "clinic", "doctors", "family_medicine", None)), "family_doctor": ("healthcare", ("family_medicine",)), "pharmacy": ("healthcare", ("pharmacy",)),
+}
+
+
+def base(category: str) -> str:
+    """The category of the data behind a service or a category."""
+    return SERVICES[category][0] if category in SERVICES else category
+
 
 @dataclass
 class Area:
@@ -113,33 +125,41 @@ def load_state(db: Session, ws: Workspace, scenario_version_id: uuid.UUID | None
 def fingerprint(db: Session, state: State, categories: Iterable[str]) -> tuple:
     """Two states with the same fingerprint give `materialize` the same objects of these categories. A scenario counts only when it touches them:
     an object that it changes or removes belongs to the category it has in the data as well as to the one it gets."""
+    categories = {base(c) for c in categories}
     touched = state.scenario_version is not None and db.execute(text("""select exists (select 1 from scenario_changes c left join features f on f.id = c.target_ref
         where c.version_id = :sv and (c.category = any(:cats) or f.category = any(:cats)))"""), {"sv": state.scenario_version.id, "cats": list(categories)}).scalar_one()
     return tuple(sorted(map(str, state.versions.values()))), str(state.scenario_version.id) if touched else None
 
 
 def materialize(db: Session, state: State, name: str, categories: list[str], area: BaseGeometry | None = None, buffer_m: float = 0) -> int:
-    """Create temp table <name>(id, category, kind, name, props, hypothetical, geom) in the metric CRS. Dropped at commit."""
+    """Create temp table <name>(id, category, kind, name, props, hypothetical, geom) in the metric CRS. Dropped at commit.
+    A service (see SERVICES) stands in the table under its own name; an object that belongs to two asked names is there twice."""
     assert name.isidentifier()
+    narrow = [(c, *SERVICES[c]) for c in categories if c in SERVICES]
+    # (asked name, category in the data, kind or "*" for all of them)
+    asked = [(c, c, "*") for c in categories if c not in SERVICES] + [(c, b, k or "") for c, b, kinds in narrow for k in kinds]
+    word, join = ("w.asked", "join unnest(cast(:asked as text[]), cast(:bases as text[]), cast(:kinds as text[])) w(asked, base, kind) on w.base = {t}.category and (w.kind = '*' or w.kind = coalesce({t}.kind, ''))") if narrow else ("{t}.category", "")
     srid = int(state.ws.metric_srid)
     if area is not None:
         zone = crs.transform(area.buffer(buffer_m) if buffer_m else area, srid, 4326)
         where, wkb = "and ST_Intersects({g}, ST_GeomFromWKB(:area, 4326))", shapely.to_wkb(zone)
     else:
         where, wkb = "", None
-    params = {"versions": list(state.versions.values()), "cats": categories, "sv": state.scenario_version.id if state.scenario_version else None}
+    params = {"versions": list(state.versions.values()), "cats": sorted({b for _, b, _ in asked}), "sv": state.scenario_version.id if state.scenario_version else None}
+    if narrow:
+        params |= {"asked": [a for a, _, _ in asked], "bases": [b for _, b, _ in asked], "kinds": [k for _, _, k in asked]}
     if wkb:
         params["area"] = wkb
     db.execute(text(f"drop table if exists {name}"))
     db.execute(text(f"""
         create temp table {name} on commit drop as
-        select f.id, f.version_id, f.category, f.kind, f.name, f.props, false as hypothetical, ST_Transform(f.geom, {srid}) as geom
-          from features f
+        select f.id, f.version_id, {word.format(t="f")} as category, f.kind, f.name, f.props, false as hypothetical, ST_Transform(f.geom, {srid}) as geom
+          from features f {join.format(t="f")}
          where f.version_id = any(cast(:versions as uuid[])) and f.category = any(:cats) {where.format(g='f.geom')}
            and not exists (select 1 from scenario_changes c where c.version_id = cast(:sv as uuid) and c.target_ref = f.id)
         union all
-        select c.id, null, c.category, c.kind, c.name, c.props, true, ST_Transform(c.geom, {srid})
-          from scenario_changes c
+        select c.id, null, {word.format(t="c")}, c.kind, c.name, c.props, true, ST_Transform(c.geom, {srid})
+          from scenario_changes c {join.format(t="c")}
          where c.version_id = cast(:sv as uuid) and (c.op = 'add' or c.op = 'modify' and exists (select 1 from features f where f.id = c.target_ref and f.version_id = any(cast(:versions as uuid[])))) and c.category = any(:cats) {where.format(g='c.geom')}"""), params)
     db.execute(text(f"create index on {name} using gist(geom)"))
     db.execute(text(f"analyze {name}"))

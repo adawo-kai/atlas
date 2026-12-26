@@ -9,7 +9,7 @@ import { useCan, useLayers, useRun, useScenarios, useWorkspace, useWrite, useWs 
 import type { Activity, Geo, Job, Metric, MetricRef, Run, Source, Table } from '@/lib/types'
 import { ActivityList } from '../activity'
 import { CityMap } from '../map'
-import { Legend, ResultTable, Sources } from '../result'
+import { Legend, ResultTable, Sources, useTell } from '../result'
 import { PageHead } from '../shell'
 import { Button, Empty, ErrorNote, Load, Loading, Pill, Progress } from '../ui'
 
@@ -18,7 +18,7 @@ interface OverviewData {
   counts: { datasets: number; scenarios: number; reports: number; analyses: number; features: number }; data_dates: [string | null, string | null]; latest: Record<string, Latest>; city: { id: string; name: string } | null
   running: { id: string; kind: string; status: Job['status']; progress: number; name: string | null }[]; activity: Activity[]
 }
-const PLACES_FOR = ['park', 'school', 'healthcare']
+const PLACES_FOR = ['park', 'general_school', 'kindergarten', 'clinic', 'family_doctor']
 interface Far { category: string; label: string; share: number; count: number; people: boolean }
 
 /** What is far from home, the worst first: in residents where the city has a population grid, otherwise in buildings. */
@@ -51,6 +51,7 @@ function Indicators({ data, city }: { data: Latest; city?: string }) {
     const all = run.data?.geo, k = all?.kinds?.indexOf(shown?.category ?? '') ?? -1
     return !all || k < 0 ? all : { ...all, scale: 'share', unit: 'pct', title: 'far_share', features: all.features.map((x) => ({ ...x, properties: { value: x.properties.far![k], n: x.properties.n } })) }
   }, [run.data, shown])
+  const tell = useTell(geo)
   const box = useMemo(() => unite((run.data?.geo?.features ?? []).map((x) => bboxOf(x.geometry))), [run.data])
   const base = `/w/${ws.id}`
   const title = shown ? t(`far.${shown.category}`) : t('overview.map')
@@ -59,7 +60,7 @@ function Indicators({ data, city }: { data: Latest; city?: string }) {
       <div className="cols main">
         <figure className="stack tight">
           <h2>{title}</h2>
-          <div className="framed" style={{ height: 480 }}>{run.isPending ? <Loading height={480} /> : <CityMap workspace={ws.id} bbox={box ?? ws.bbox} layers={backdrop} label={title} result={geo} />}</div>
+          <div className="framed" style={{ height: 480 }}>{run.isPending ? <Loading height={480} /> : <CityMap workspace={ws.id} bbox={box ?? ws.bbox} layers={backdrop} label={title} result={geo} tell={tell} />}</div>
           <figcaption className="stack tight">{geo && <Legend geo={geo} />}<span className="small muted">{geo?.title === 'far_share' ? t('overview.legend', { minutes }) : t('overview.map')}</span></figcaption>
         </figure>
         <section className="stack">

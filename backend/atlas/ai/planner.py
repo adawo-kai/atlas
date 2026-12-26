@@ -18,6 +18,10 @@ CATEGORY_WORDS = [  # first match wins, so the more specific words stand first
     ("building", r"(building|house|здани|дома\b|домов|строени)"), ("green", r"(lawn|garden|\bgreen|зелен|зелён|газон|сквер)"), ("road", r"(street|road|улиц|дорог)"),
     ("water", r"(river|canal|water|pond|рек[аи]|канал|водо|пруд)"),
 ]
+SERVICE_WORDS = [  # what exactly of a school or of healthcare is asked about
+    ("kindergarten", r"(kindergarten|детск\w* сад|садик)"), ("pharmacy", r"(pharmac|аптек)"), ("family_doctor", r"(family (doctor|medic)|семейн\w* (врач|медиц))"), ("school", r"(universit|college|университет|вуз)"),
+    ("general_school", r"(school|школ)"), ("clinic", r"(hospital|clinic|doctor|health|больниц|клиник|медицин|врач)"),
+]
 MISSING = [  # subjects ATLAS has no data for
     ("population", r"(population|resident|inhabitant|how many people|demograph|населен|жител|сколько людей|демограф)"),
     ("traffic", r"(traffic|congestion|трафик|пробк|интенсивност\w* движен)"), ("prices", r"(price|rent\b|cost of|цен[аы]\b|стоимост|аренд)"),
@@ -35,6 +39,11 @@ class Plan:
 
 def _category(text: str) -> str | None:
     return next((c for c, rx in CATEGORY_WORDS if re.search(rx, text)), None)
+
+
+def _service(text: str, category: str | None) -> str | None:
+    """The service behind the words: a school is not a kindergarten and a doctor is not a pharmacy."""
+    return next((s for s, rx in SERVICE_WORDS if re.search(rx, text)), category) if category in ("school", "healthcare") else category
 
 
 def _stem(name: str) -> str:
@@ -56,6 +65,7 @@ def plan(question: str, ctx: tools.ToolContext) -> Plan:
     walk = min(45, max(3, int(minutes[1]))) if minutes else None
     timed = {"minutes": walk} if walk else {}
     category = _category(text)
+    service = _service(text, category)
 
     asks_people = bool(re.search(MISSING[0][1], text)) and ctx.db.scalar(select(exists().where(Dataset.workspace_id == ctx.ws.id, Dataset.active_version_id == Feature.version_id, Feature.category == "population")))
     for subject, rx in MISSING:
@@ -76,8 +86,10 @@ def plan(question: str, ctx: tools.ToolContext) -> Plan:
         return Plan("detour", [("straight_or_walked", {"area": area, **timed})])
     if not category and re.search(r"(underserved|(several|many|most|multiple) (kinds of )?(services|facilities)|services at once|нескольк\w+ (вид\w+ )?(услуг|сервис)|недостаточн\w* доступн|многих услуг|сразу .*услуг)", text):
         return Plan("underserved", [("underserved_places", {"area": area, **timed})])
+    if category == "school" and re.search(r"(overcrowd|crowded|how full|capacit|pupils|places in|переполн|перегруж|загру[жз]|вместим|не хватает мест|сколько (ученик|мест))", text):
+        return Plan("school_load", [("analyse_area", {"kind": "school_load", "area": area})])
     if category in ("park", "school", "healthcare") and re.search(r"(where (should|could|can|to|would)|best place|new (park|school|clinic|hospital)|\bbuild\b|где (\w+ )?(построить|постав|сделать|открыть|лучше|разместить|нужн)|лучш\w* мест|нов\w+ (парк|школ|больниц|клиник|поликлиник)|построить)", text):
-        return Plan("places", [("places_for_new", {"category": category, "area": area, **timed})])
+        return Plan("places", [("places_for_new", {"category": {"pharmacy": "clinic", "school": "general_school"}.get(service, service), "area": area, **timed})])
     comparing = re.search(r"(compar|versus|\bvs\b|which district|differ|сравн|какой район|в каком районе|отлича)", text)
     if comparing and (len(named) > 1 or (not named and len(known) > 1 and re.search(r"(district|район)", text)) or (len(named) == 1 and ctx.focus_area)):
         areas = named if len(named) > 1 else [*named, "selected"]
@@ -86,9 +98,9 @@ def plan(question: str, ctx: tools.ToolContext) -> Plan:
         return Plan("compare_areas", [("compare_areas", {"areas": areas, **timed})])
     if re.search(r"(added|removed|changed|new building|since 20|over time|histor|latest (import|data)|добав|измени|исчез|снес|постро|появи|с 20\d\d|за последн|истори)", text):
         return Plan("history", [("changes_over_time", {"category": category or "building", "area": area})])
-    reach = re.search(r"(access|within|walk|reach|lack|gap|limited|coverage|near|far from|from an? |\d+.?(?:min|мин)|shortage|short of|underserved|well.?served|poorly|доступ|обеспечен|дефицит|мало |хвата|пешк|дойти|не хвата|нехват|охват|далеко|рядом|вблизи|пешей)", text)
+    reach = re.search(r"(access|within|walk|reach|lack|gap|limited|coverage|near|\bfar\b|from an? |\d+.?(?:min|мин)|shortage|short of|underserved|well.?served|poorly|доступ|обеспечен|дефицит|мало |хвата|пешк|дойти|не хвата|нехват|охват|далеко|рядом|вблизи|пешей)", text)
     if reach and category in ("school", "healthcare", "park", "public_facility", "transit_stop", "public_space"):
-        return Plan("coverage", [("service_coverage", {"category": category, "area": area, **timed})])
+        return Plan("coverage", [("service_coverage", {"category": service, "area": area, **timed})])
     if reach and category == "green":
         return Plan("coverage", [("service_coverage", {"category": "park", "area": area, **timed})])
     if reach:

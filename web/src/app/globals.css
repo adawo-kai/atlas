@@ -175,6 +175,8 @@ details[open] > summary { margin-bottom: 12px; }
 .map .maplibregl-ctrl-scale { font: 11px/14px var(--font); border-color: var(--muted); background: rgb(255 255 255 / 0.85); }
 .map .maplibregl-ctrl-group { box-shadow: none; border: 1px solid var(--control); border-radius: 6px; }
 .map .coords { position: absolute; left: 8px; top: 8px; background: rgb(255 255 255 / 0.9); padding: 2px 8px; border-radius: 4px; font-size: 12px; font-variant-numeric: tabular-nums; pointer-events: none; }
+.map .tip { position: absolute; width: 0; height: 0; pointer-events: none; z-index: 3; }
+.map .tip > span { position: absolute; bottom: 12px; left: 0; transform: translateX(-50%); width: max-content; max-width: 260px; background: var(--primary); color: #fff; border-radius: 6px; padding: 5px 10px; font-size: 13px; line-height: 18px; white-space: pre-line; }
 .map .hint { position: absolute; left: 50%; top: 12px; transform: translateX(-50%); background: var(--primary); color: #fff; border-radius: 6px; padding: 6px 12px; max-width: calc(100% - 24px); }
 .framed { height: 440px; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
 .explorer { display: grid; grid-template-columns: 300px minmax(0, 1fr) auto; height: 100%; }

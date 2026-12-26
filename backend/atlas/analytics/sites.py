@@ -7,33 +7,38 @@ from pydantic import Field
 from sqlalchemy import text
 
 from ..geo.network import cKDTree
-from .core import Env, Minutes, Params, Speed, collection, feature, geojson
+from .core import Env, Minutes, Params, Position, Speed, collection, feature, geojson
 from .districts import _districts
-from .mobility import _limit_m, reach
+from .mobility import _limit_m, _to_metric, reach
 
-NEEDS_M2 = {"park": 5000, "school": 6000, "healthcare": 1500}
+NEEDS_M2 = {"park": 5000, "general_school": 8000, "kindergarten": 3500, "clinic": 1500, "family_doctor": 1000, "school": 6000, "healthcare": 1500}  # the last two are asked for by older results
 CELL_M, BATCH, MOST_CHECKED = 120, 24, 2400
 KEEP_FREE = {"building": 6, "road": 7, "path": 0, "water": 5, "park": 0, "school": 0, "healthcare": 0, "public_facility": 0, "public_space": 0}  # metres kept around them
-TAKEN_LAND = ("cemetery", "military", "railway", "industrial", "construction", "garages", "depot", "education", "religious")
+TAKEN_LAND = ("cemetery", "military", "railway", "industrial", "construction", "garages", "depot", "education", "religious", "retail", "commercial")
+# Objects of no category of their own that take land: markets, prisons, car parks, railway lines. See "taken" in scripts/osm_city/extra.py.
+TAKEN_OBJECTS = ("railway", "marketplace", "prison", "parking", "fuel", "bus_station", "substation", "grave_yard")
+# Between small houses lie their gardens, which a map does not show, so more is kept free around them than around a large building.
+SMALL_HOUSE_M2, GARDEN_M, RAILWAY_M = 300, 24, 20
 
 FREE = """select ST_AsBinary(coalesce(ST_Difference(c.g, o.g), c.g)) from (select i, ST_GeomFromWKB(w, :srid) g from unnest(cast(:cells as bytea[])) with ordinality u(w, i)) c
-        left join lateral (select ST_Union(ST_Buffer(ST_Intersection(e.geom, ST_Expand(c.g, 10)), case e.category {margin} else 0 end + 0.1, 'quad_segs=1')) g
-                             from eff_taken e where ST_Intersects(e.geom, ST_Expand(c.g, 10))) o on true order by c.i"""
+        left join lateral (select ST_Union(ST_Buffer(ST_Intersection(e.geom, ST_Expand(c.g, 25)), e.margin + 0.1, 'quad_segs=1')) g
+                             from eff_taken e where ST_Intersects(e.geom, ST_Expand(c.g, 25)) and ST_DWithin(e.geom, c.g, e.margin + 0.1)) o on true order by c.i"""
 
 
 class SitesParams(Params):
-    category: Literal["park", "school", "healthcare"] = "park"
+    category: Literal["park", "general_school", "kindergarten", "clinic", "family_doctor", "school", "healthcare"] = "park"
     minutes: Minutes = 10
     speed_kmh: Speed = 4.8
     places: int = Field(5, ge=1, le=10, description="How many places to find")
+    avoid: list[Position] = Field(default=[], max_length=60, description="Points of places that somebody has looked at and turned down: nothing is proposed within 120 m of them")
+    among: list[Position] = Field(default=[], max_length=60, description="Points of the only places to compare, for example a list of plots the city owns; empty means the whole area")
 
 
 def _free(env: Env, cells: np.ndarray, least: float) -> np.ndarray:
     """The largest piece of every cell that nothing mapped stands on; None where it is too small or too narrow."""
     if not len(cells):
         return np.array([], dtype=object)
-    margin = " ".join(f"when '{k}' then {m}" for k, m in KEEP_FREE.items())
-    rows = env.db.execute(text(FREE.format(margin=margin)), {"cells": [shapely.to_wkb(c) for c in cells], "srid": env.ws.metric_srid}).scalars().all()
+    rows = env.db.execute(text(FREE), {"cells": [shapely.to_wkb(c) for c in cells], "srid": env.ws.metric_srid}).scalars().all()
     out = np.empty(len(cells), dtype=object)
     for i, wkb in enumerate(rows):
         pieces = shapely.get_parts(shapely.buffer(shapely.buffer(shapely.from_wkb(wkb), -12), 12, join_style="mitre"))
@@ -57,11 +62,20 @@ def site_search(env: Env, p: SitesParams) -> None:
     env.metric("sites_least_area", least, "m2", "assumption")
     env.assume("walking_speed", kmh=p.speed_kmh)
     env.assume("site_rule", ha=least / 10_000)
+    if p.among:
+        env.assume("sites_among", n=len(p.among))
+    if p.avoid:
+        env.assume("sites_avoided", n=len(p.avoid))
     for code in ("sites_ownership", "facility_no_capacity", "extent_edge"):
         env.limit(code)
 
-    env.load("eff_taken", [*KEEP_FREE, "landuse"], CELL_M)
-    env.db.execute(text("delete from eff_taken where category = 'landuse' and not coalesce(kind, '') = any(:kinds)"), {"kinds": list(TAKEN_LAND)})
+    env.load("eff_taken", [*KEEP_FREE, "landuse", "custom"], CELL_M)
+    env.db.execute(text("delete from eff_taken where category = 'landuse' and not coalesce(kind, '') = any(:land) or category = 'custom' and not coalesce(kind, '') = any(:objects)"),
+                   {"land": list(TAKEN_LAND), "objects": list(TAKEN_OBJECTS)})
+    margin = " ".join(f"when '{k}' then {m}" for k, m in KEEP_FREE.items())
+    env.db.execute(text("alter table eff_taken add column margin real not null default 0"))
+    env.db.execute(text(f"""update eff_taken set margin = case when category = 'building' and ST_Area(geom) < {SMALL_HOUSE_M2} then {GARDEN_M} when kind = 'railway' then {RAILWAY_M}
+                            else case category {margin} else 0 end end"""))
     env.db.execute(text("analyze eff_taken"))
 
     # A place helps nobody farther than the limit in a straight line, so that sum is the most it can bring. Places are measured from the most promising
@@ -74,6 +88,11 @@ def site_search(env: Env, p: SitesParams) -> None:
         span = int(np.ceil(limit / CELL_M / 2))
         near = np.unique(np.concatenate([np.unique(base, axis=0) + [i, j] for i in range(-span, span + 1, 1) for j in range(-span, span + 1, 1)]), axis=0)
         near = near[shapely.contains_xy(env.area.metric, (near + 0.5) * CELL_M)]
+        if p.among:
+            asked = np.unique(np.floor([_to_metric(env, point) for point in p.among] / np.float64(CELL_M)).astype(int), axis=0)
+            near = near[(near[:, None] == asked[None]).all(axis=2).any(axis=1)]
+        for point in p.avoid:
+            near = near[np.hypot(*((near + 0.5) * CELL_M - np.array(_to_metric(env, point))).T) > CELL_M]
         centre = (near + 0.5) * CELL_M
         members = cKDTree(xy).query_ball_point(centre, limit + CELL_M)
         served: dict[int, np.ndarray] = {}

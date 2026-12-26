@@ -12,7 +12,7 @@ import { Comments } from '../comments'
 import { CityMap, type DrawMode, type MapHandle } from '../map'
 import { RunView } from '../result'
 import { ChangeFacts, PlanHistory, STATUSES, StatusPill } from './scenario-parts'
-import { Facilities } from '../workbench'
+import { DAILY, Facilities } from '../workbench'
 import { Button, Confirm, Dialog, Empty, ErrorNote, Input, Load, Menu, Pill, Select, Tabs, useToast } from '../ui'
 
 const SHAPE: Record<string, DrawMode> = { building: 'polygon', park: 'polygon', green: 'polygon', water: 'polygon', landuse: 'polygon', public_space: 'polygon', road: 'line', transit_route: 'line', path: 'line', transit_stop: 'point', tree: 'point', school: 'point', healthcare: 'point', public_facility: 'point' }
@@ -96,7 +96,7 @@ function Comparison({ scenario, version }: { scenario: ScenarioDetail; version: 
   const can = useCan()
   const runs = useRuns(`kind=scenario_comparison&scenario_version_id=${version.id}&limit=10`)
   const [minutes, setMinutes] = useState('10')
-  const [categories, setCategories] = useState<string[]>(['school', 'healthcare', 'park', 'transit_stop'])
+  const [categories, setCategories] = useState<string[]>(DAILY)
   const [chosen, setChosen] = useState<string | null>(null)
   const start = useWrite<void, Run>((_, b) => api(`${b}/analyses`, { body: { kind: 'scenario_comparison', scenario_version_id: version.id, params: { minutes: Number(minutes), categories } } }), ['analyses', 'jobs'], (r) => setChosen(r.id))
   const items = runs.data?.items ?? []

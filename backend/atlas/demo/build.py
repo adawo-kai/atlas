@@ -141,7 +141,7 @@ def first_results(db: Session, ws: Workspace, area: dict | None = None) -> None:
     version = db.scalar(select(ScenarioVersion.id).join(Scenario).where(Scenario.workspace_id == ws.id))
     buildings = db.scalar(select(DatasetVersion.dataset_id).join(Dataset, Dataset.id == DatasetVersion.dataset_id).where(Dataset.workspace_id == ws.id, Dataset.category == "building").limit(1))
     dated = db.scalars(select(DatasetVersion.id).where(DatasetVersion.dataset_id == buildings).order_by(DatasetVersion.observed_on)).all()
-    wanted = [("district_overview", {"minutes": 10, "categories": ["school", "healthcare", "park", "transit_stop"]}, None), ("green_space", {}, None),
+    wanted = [("district_overview", {"minutes": 10, "categories": ["general_school", "clinic", "park", "transit_stop"]}, None), ("green_space", {}, None),
               ("facility_coverage", {"category": "park", "minutes": 10}, None), ("scenario_comparison", {"minutes": 10}, version)]
     if len(dated) > 1:
         wanted.append(("temporal_change", {"dataset_id": str(buildings), "from_version": str(dated[0]), "to_version": str(dated[-1])}, None))

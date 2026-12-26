@@ -21,7 +21,8 @@ KINDS = {  # report kind: analyses in order, params are merged with the report's
     "building_density": ["building_density", "spatial_distribution"],
     "districts": ["district_profile", "underserved"],
     # The question of a resident: what is far from home, for how many people, and where a new place would help most.
-    "service_gaps": ["district_overview", "underserved", "district_profile", *((k, {"category": c}) for c in ("park", "school", "healthcare") for k in ("facility_coverage", "site_search"))],
+    "service_gaps": ["district_overview", "underserved", "district_profile", *((k, {"category": c}) for c in ("park", "general_school", "clinic") for k in ("facility_coverage", "site_search"))],
+    "schools": ["school_load", ("facility_coverage", {"category": "general_school"}), ("site_search", {"category": "general_school"})],
     "scenario": ["scenario_comparison"],
     "plans": ["plans_comparison"],
     "data_quality": [],  # made of checks and not of analyses, see dataquality.py
@@ -32,7 +33,7 @@ TITLES = {
     "city_overview": ("City overview", "Обзор города"), "district": ("District analysis", "Анализ района"), "facility_access": ("Access to services", "Доступность услуг"),
     "mobility": ("Walking network and access", "Пешеходная сеть и доступность"), "green_space": ("Green space", "Зелёные территории"), "building_density": ("Building density", "Плотность застройки"),
     "districts": ("Comparison of districts", "Сравнение районов"), "plans": ("Two scenarios", "Два сценария"), "data_quality": ("Data quality", "Качество данных"),
-    "service_gaps": ("What is missing nearby", "Чего не хватает рядом с домом"), "scenario": ("Scenario comparison", "Сравнение сценария"), "history": ("Change over time", "Изменения во времени"), "custom": ("Analysis", "Анализ"),
+    "service_gaps": ("What is missing nearby", "Чего не хватает рядом с домом"), "schools": ("Schools", "Школы"), "scenario": ("Scenario comparison", "Сравнение сценария"), "history": ("Change over time", "Изменения во времени"), "custom": ("Analysis", "Анализ"),
 }
 
 

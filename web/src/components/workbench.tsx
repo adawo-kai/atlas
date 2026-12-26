@@ -12,13 +12,15 @@ import { RunView } from './result'
 import { PageHead } from './shell'
 import { Button, Dialog, Empty, ErrorNote, Input, JobPill, Load, Select } from './ui'
 
-export const FACILITIES = ['school', 'healthcare', 'park', 'transit_stop', 'public_facility', 'public_space'] as const
+export const FACILITIES = ['general_school', 'kindergarten', 'clinic', 'family_doctor', 'pharmacy', 'park', 'transit_stop', 'public_space', 'public_facility'] as const
+/** What a calculation asks about when nobody has chosen, as on the server. */
+export const DAILY = ['general_school', 'clinic', 'park', 'transit_stop']
 type FieldName = 'area' | 'minutes' | 'speed_kmh' | 'category' | 'mode' | 'distance_m' | 'categories' | 'cell_m' | 'min_park_ha' | 'point' | 'start' | 'end' | 'areas' | 'object_category' | 'measure' | 'missing' | 'new_service' | 'places' | 'bus_kmh' | 'wait_min'
 /** Which questions a calculation asks. Everything else keeps the default of the server. */
 const FORMS: Record<string, FieldName[]> = {
   district_overview: ['area', 'categories', 'minutes'], building_density: ['area', 'cell_m'], land_use: ['area'], spatial_distribution: ['area', 'object_category'], area_comparison: ['areas'], green_space: ['area', 'min_park_ha'],
   district_profile: ['area', 'measure', 'categories', 'minutes'], underserved: ['area', 'categories', 'missing', 'minutes', 'speed_kmh'], detour: ['area', 'category', 'minutes', 'speed_kmh'],
-  facility_coverage: ['area', 'category', 'mode', 'minutes', 'distance_m', 'speed_kmh'], accessibility: ['area', 'categories', 'minutes', 'speed_kmh'], catchment: ['point', 'speed_kmh'], site_search: ['area', 'new_service', 'places', 'minutes', 'speed_kmh'], transit_reach: ['point', 'minutes', 'wait_min', 'bus_kmh', 'speed_kmh'], route: ['start', 'end', 'speed_kmh'], network_check: ['area'],
+  facility_coverage: ['area', 'category', 'mode', 'minutes', 'distance_m', 'speed_kmh'], accessibility: ['area', 'categories', 'minutes', 'speed_kmh'], catchment: ['point', 'speed_kmh'], site_search: ['area', 'new_service', 'places', 'minutes', 'speed_kmh'], transit_reach: ['point', 'minutes', 'wait_min', 'bus_kmh', 'speed_kmh'], route: ['start', 'end', 'speed_kmh'], school_load: ['area'], network_check: ['area'],
 }
 
 export function DrawOnMap({ mode, title, onDone, onClose }: { mode: DrawMode; title: string; onDone: (g: Geometry) => void; onClose: () => void }) {
@@ -53,9 +55,9 @@ export function Facilities({ value, onChange }: { value: string[]; onChange: (v:
 }
 
 type Values = Record<string, unknown> & { area: AreaSpec }
-const START: Values = { area: { type: 'workspace' }, minutes: 10, speed_kmh: 4.8, category: 'park', mode: 'network', distance_m: 800, categories: ['school', 'healthcare', 'park', 'transit_stop'], cell_m: 250, min_park_ha: 0, areas: [], object_category: 'healthcare', measure: 'building_coverage', missing: 2, new_service: 'park', places: 5, wait_min: 7, bus_kmh: 17 }
+const START: Values = { area: { type: 'workspace' }, minutes: 10, speed_kmh: 4.8, category: 'park', mode: 'network', distance_m: 800, categories: DAILY, cell_m: 250, min_park_ha: 0, areas: [], object_category: 'general_school', measure: 'building_coverage', missing: 2, new_service: 'park', places: 5, wait_min: 7, bus_kmh: 17 }
 
-const NEW_SERVICES = ['park', 'school', 'healthcare'] as const
+const NEW_SERVICES = ['park', 'general_school', 'kindergarten', 'clinic', 'family_doctor'] as const
 
 function RunForm({ kind, onStarted }: { kind: string; onStarted: (r: Run) => void }) {
   const t = useTranslations()
@@ -94,7 +96,7 @@ function RunForm({ kind, onStarted }: { kind: string; onStarted: (r: Run) => voi
       {has('category') && <Select label={t('form.service')} options={FACILITIES.map((c) => [c, t(`category.${c}`)])} value={String(v.category)} onChange={(e) => set('category', e.target.value)} />}
       {has('new_service') && <Select label={t('form.newService')} options={NEW_SERVICES.map((c) => [c, t(`form.new_${c}`)])} value={String(v.new_service)} onChange={(e) => set('new_service', e.target.value)} />}
       {has('places') && <Input label={t('form.places')} type="number" min={1} max={10} required value={String(v.places)} onChange={(e) => set('places', e.target.value)} />}
-      {has('object_category') && <Select label={t('form.objects')} options={['school', 'healthcare', 'public_facility', 'transit_stop', 'building', 'park', 'public_space'].map((c) => [c, t(`category.${c}`)])} value={String(v.object_category)} onChange={(e) => set('object_category', e.target.value)} />}
+      {has('object_category') && <Select label={t('form.objects')} options={[...FACILITIES, 'building'].map((c) => [c, t(`category.${c}`)])} value={String(v.object_category)} onChange={(e) => set('object_category', e.target.value)} />}
       {has('categories') && <Facilities value={v.categories as string[]} onChange={(x) => set('categories', x)} />}
       {has('measure') && <Select label={t('form.measure')} options={(['building_coverage', 'green_share', 'access_all_share'] as const).map((k) => [k, t(`measure.${k}`)])} value={String(v.measure)} onChange={(e) => set('measure', e.target.value)} />}
       {has('missing') && <Input label={t('form.missing')} hint={t('form.missingHint')} type="number" min={1} max={Math.max(1, (v.categories as string[]).length)} required value={String(v.missing)} onChange={(e) => set('missing', e.target.value)} />}

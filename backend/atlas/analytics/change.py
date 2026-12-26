@@ -14,6 +14,7 @@ from ..models import Dataset, DatasetVersion, Scenario
 from . import core, mobility, urban
 from .core import (
     AREA,
+    DAILY,
     AreaSpec,
     Env,
     Facility,
@@ -80,7 +81,7 @@ def core_metrics(env: Env, categories: list[str], minutes: int, speed: float, on
 
 
 class OverviewParams(Params):
-    categories: list[Facility] = Field(default=["school", "healthcare", "park", "transit_stop"], min_length=1, max_length=6)
+    categories: list[Facility] = Field(default=DAILY, min_length=1, max_length=8)
     minutes: Minutes = 10
     speed_kmh: Speed = 4.8
 
@@ -99,7 +100,7 @@ def district_overview(env: Env, p: OverviewParams) -> None:
 
 class AreasParams(core.Strict):
     areas: list[AreaSpec] = Field(min_length=2, max_length=8)
-    categories: list[Facility] = Field(default=["school", "healthcare", "park", "transit_stop"], min_length=1, max_length=6)
+    categories: list[Facility] = Field(default=DAILY, min_length=1, max_length=8)
     minutes: Minutes = 10
     speed_kmh: Speed = 4.8
     datasets: list[uuid.UUID] | None = Field(None, max_length=50)
@@ -131,7 +132,7 @@ def area_comparison(env: Env, p: AreasParams) -> None:
 
 
 class ScenarioParams(Params):
-    categories: list[Facility] = Field(default=["school", "healthcare", "park", "transit_stop"], min_length=1, max_length=6)
+    categories: list[Facility] = Field(default=DAILY, min_length=1, max_length=8)
     minutes: Minutes = 10
     speed_kmh: Speed = 4.8
 

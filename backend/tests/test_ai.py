@@ -30,11 +30,12 @@ def talk(db, city):
 
 
 @pytest.mark.parametrize(("question", "intent", "args"), [
-    ("Which areas have limited access to parks?", "coverage", {"category": "park"}), ("Где не хватает школ в 15 минутах?", "coverage", {"category": "school", "minutes": 15}),
+    ("Which areas have limited access to parks?", "coverage", {"category": "park"}), ("Где не хватает школ в 15 минутах?", "coverage", {"category": "general_school", "minutes": 15}),
     ("Какие районы плохо обеспечены парками?", "coverage", {"category": "park"}), ("Compare West and East districts", "compare_areas", {"areas": ["East", "West"]}), ("What changed in buildings since 2020?", "history", {"category": "building"}),
     ("How many people live here?", "unavailable", {}), ("Какое качество воздуха в центре?", "unavailable", {}), ("What if we build a park?", "scenario", {}), ("Какая плотность застройки?", "density", {"kind": "building_density"}),
     ("How is walking access calculated?", "method", {"kind": "accessibility"}), ("Какие данные есть?", "datasets", {}), ("Сколько остановок?", "find", {"category": "transit_stop"}), ("lorem ipsum", "unknown", None),
-    ("Compare the districts", "districts", {}), ("Сравни районы за 15 минут", "districts", {"minutes": 15}), ("Which places lack several services at once?", "underserved", {}), ("Где не хватает сразу нескольких услуг?", "underserved", {}),
+    ("Где далеко до детского сада?", "coverage", {"category": "kindergarten"}), ("Where is it far to a pharmacy?", "coverage", {"category": "pharmacy"}), ("Где не хватает врачей рядом?", "coverage", {"category": "clinic"}),
+    ("Где построить новую поликлинику?", "places", {"category": "clinic"}), ("Какие школы переполнены?", "school_load", {"kind": "school_load"}), ("How full are the schools?", "school_load", {"kind": "school_load"}), ("Compare the districts", "districts", {}), ("Сравни районы за 15 минут", "districts", {"minutes": 15}), ("Which places lack several services at once?", "underserved", {}), ("Где не хватает сразу нескольких услуг?", "underserved", {}),
     ("Are there errors in the data?", "quality", {}), ("Можно ли доверять этим данным?", "quality", {}), ("How much longer is the walk than the straight line?", "detour", {}), ("Сравни два сценария", "plans", {}), ("Что меняет сценарий?", "scenario", {})])
 def test_questions_are_understood(ctx, question, intent, args):
     p = planner.plan(question, ctx)

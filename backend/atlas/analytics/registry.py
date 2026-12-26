@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 from ..errors import AtlasError
 from ..geo.effective import load_state, resolve_area, sources_of, stale_targets
 from ..models import AnalysisRun, Workspace
-from . import change, districts, mobility, sites, transit, urban
+from . import change, districts, mobility, schools, sites, transit, urban
 from .core import Env, Params
 
 
@@ -35,9 +35,10 @@ ANALYSES = {a.kind: a for a in (
     Analysis("accessibility", "mobility", mobility.AccessParams, mobility.accessibility),
     Analysis("underserved", "mobility", districts.UnderservedParams, districts.underserved),
     Analysis("detour", "mobility", districts.DetourParams, districts.detour),
-    Analysis("site_search", "mobility", sites.SitesParams, sites.site_search),
-    Analysis("transit_reach", "mobility", transit.TransitParams, transit.transit_reach),
-    Analysis("catchment", "mobility", mobility.CatchmentParams, mobility.catchment),
+    Analysis("site_search", "mobility", sites.SitesParams, sites.site_search, version="1.1"),
+    Analysis("school_load", "urban", schools.LoadParams, schools.school_load),
+    Analysis("transit_reach", "mobility", transit.TransitParams, transit.transit_reach, version="1.1"),
+    Analysis("catchment", "mobility", mobility.CatchmentParams, mobility.catchment, version="1.1"),
     Analysis("route", "mobility", mobility.RouteParams, mobility.route),
     Analysis("network_check", "mobility", Params, mobility.network_check),
     Analysis("scenario_comparison", "scenario", change.ScenarioParams, change.scenario_comparison),

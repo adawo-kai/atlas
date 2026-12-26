@@ -12,6 +12,11 @@ CATEGORIES = {
     "public_space": ("Playgrounds, sports grounds, squares", "Детские и спортивные площадки, площади"), "boundary": ("Boundaries", "Границы"),
     "tree": ("Trees", "Деревья"), "custom": ("Other objects", "Другие объекты"), "population": ("Residents", "Жители"), "transit_route": ("Public transport lines", "Маршруты транспорта"), "mixed": ("Several categories", "Несколько категорий"),
 }
+SERVICES = {  # parts of a category, see geo/effective.py
+    "general_school": ("Schools", "Школы"), "kindergarten": ("Kindergartens", "Детские сады"), "clinic": ("Clinics and hospitals", "Поликлиники и больницы"),
+    "family_doctor": ("Family doctors", "Семейные врачи"), "pharmacy": ("Pharmacies", "Аптеки"),
+}
+NAMES = CATEGORIES | SERVICES
 LANDUSE = {
     "residential": ("Residential", "Жилая застройка"), "industrial": ("Industrial", "Промышленность"), "commercial": ("Offices", "Офисы"),
     "retail": ("Shops", "Торговля"), "construction": ("Construction site", "Стройка"), "cemetery": ("Cemetery", "Кладбище"), "military": ("Military", "Военная территория"),
@@ -78,6 +83,8 @@ METRICS = {
     "sites_share_before": ("Within reach today", "В доступности сейчас"), "sites_share_after": ("Within reach with the new places", "В доступности с новыми местами"), "sites_found": ("Places found", "Мест найдено"),
     "sites_least_area": ("Free area needed for a place", "Нужно свободной земли на место"), "sites_people_gain": ("Residents who get it within reach", "Жителей, которым станет доступно"),
     "sites_buildings_gain": ("Buildings that get it within reach", "Зданий, откуда станет доступно"), "sites_cells_gain": ("Cells that get it within reach", "Ячеек, откуда станет доступно"),
+    "schools_known": ("Schools with a known number of pupils", "Школ с известным числом учеников"), "schools_over": ("Schools with more pupils than places", "Школ, где учеников больше, чем мест"),
+    "pupils": ("Pupils", "Учеников"), "places_made": ("Places in schools", "Мест в школах"), "places_lacking": ("Places lacking", "Не хватает мест"), "school_load": ("Pupils per 100 places", "Учеников на 100 мест"),
     "people_on_foot": ("Residents within reach on foot", "Жителей в доступности пешком"), "people_by_transit": ("Residents within reach with public transport", "Жителей в доступности с транспортом"),
     "buildings_on_foot": ("Buildings within reach on foot", "Зданий в доступности пешком"), "buildings_by_transit": ("Buildings within reach with public transport", "Зданий в доступности с транспортом"),
     "transit_lines": ("Lines taken into account", "Учтено маршрутов"), "transit_reach": ("Reach on foot and by transport", "Куда можно добраться"),
@@ -90,6 +97,7 @@ TABLES = {
     "area_comparison": ("Areas side by side", "Территории рядом"), "scenario_comparison": ("Baseline and scenario", "Сейчас и по сценарию"),
     "changes": ("Changes in the scenario", "Изменения в сценарии"), "versions": ("Compared data", "Сравниваемые данные"),
     "plans_comparison": ("Two scenarios side by side", "Два сценария рядом"), "district_profile": ("Districts side by side", "Районы рядом"),
+    "fullest_schools": ("The most crowded schools", "Самые переполненные школы"), "load_by_district": ("Schools by district", "Школы по районам"),
     "underserved_zones": ("Zones, the largest first", "Зоны, начиная с крупнейшей"), "sites": ("Places, the most useful first", "Места, начиная с самого полезного"), "transit_reach": ("What can be reached", "Что доступно"), "missing_by_category": ("Out of reach by type of service", "Вне доступности по видам услуг"),
 }
 COLUMNS = {
@@ -103,11 +111,13 @@ COLUMNS = {
     "people": ("Residents", "Жителей"), "people_share": ("Residents within reach", "Жителей в доступности"), "people_without": ("Residents without it", "Жителей без неё"), "people_per_ha": ("Residents per hectare", "Жителей на гектар"),
     "gain_people": ("Residents it helps", "Скольким жителям поможет"), "gain_buildings": ("Buildings it helps", "Скольким зданиям поможет"), "gain_cells": ("Cells it helps", "Скольким ячейкам поможет"),
     "free_area": ("Free area", "Свободная площадь"), "lat": ("Latitude", "Широта"), "lon": ("Longitude", "Долгота"), "way": ("How", "Как"),
+    "schools": ("Schools", "Школ"), "pupils": ("Pupils", "Учеников"), "places_made": ("Places", "Мест"), "places_lacking": ("Places lacking", "Не хватает мест"), "load": ("Pupils per 100 places", "Учеников на 100 мест"),
     "zone": ("No.", "№"), "place": ("District", "Район"), "cells": ("Cells", "Ячеек"), "missing_most": ("Missing most", "Чаще всего нет"), "lacking_share": ("Share of all", "Доля от всех"), "missing_share": ("Of the zone without it", "Без неё в зоне"),
-    **{f"access_{c}": (f"Within reach: {CATEGORIES[c][0].lower()}", f"В доступности: {CATEGORIES[c][1].lower()}") for c in ("school", "healthcare", "park", "public_facility", "transit_stop", "public_space")},
+    **{f"access_{c}": (f"Within reach: {NAMES[c][0].lower()}", f"В доступности: {NAMES[c][1].lower()}") for c in (*SERVICES, "school", "healthcare", "park", "public_facility", "transit_stop", "public_space")},
 }
 VALUES = {
     "clustered": ("Clustered", "Сгруппированы"), "dispersed": ("Evenly spread", "Разнесены равномерно"), "random": ("No significant pattern", "Значимой закономерности нет"),
+    "enough": ("Up to 100 pupils per 100 places", "До 100 учеников на 100 мест"), "full": ("101 to 150", "От 101 до 150"), "crowded": ("151 to 200", "От 151 до 200"), "overcrowded": ("More than 200", "Больше 200"),
     "on_foot": ("On foot", "Пешком"), "by_transit": ("On foot and by transport", "Пешком и на транспорте"),
     "add": ("Add", "Добавить"), "modify": ("Change", "Изменить"), "remove": ("Remove", "Убрать"),
     "added": ("Added", "Добавлено"), "removed": ("Removed", "Удалено"), "reshaped": ("Outline changed", "Изменён контур"),
@@ -127,6 +137,9 @@ ANALYSES = {  # title, what it answers, method
     "spatial_distribution": (("Distribution", "Размещение объектов"), ("Where objects concentrate and where they are missing", "Где объекты сосредоточены, а где их нет"),
         ("Objects are counted in hexagonal cells. The Clark–Evans nearest neighbour index compares the mean distance between neighbours with that of a random pattern; a verdict is given only for 30 or more objects and |z| above 1.96.",
          "Объекты считаются по шестиугольным ячейкам. Индекс ближайшего соседа Кларка — Эванса сравнивает среднее расстояние между соседями со случайным размещением; вывод даётся только при 30 и более объектах и |z| больше 1,96.")),
+    "school_load": (("How full the schools are", "Загрузка школ"), ("Which schools have more pupils than places, and in which districts", "В каких школах учеников больше, чем мест, и в каких районах"),
+        ("The number of pupils of every school is divided by the number of places it was built for. Only schools whose data has both numbers count. Places lacking are added up over the full schools; free places of other schools do not make up for them.",
+         "Число учеников каждой школы делится на число мест, на которое она построена. Учитываются только школы, у которых в данных есть оба числа. Нехватка мест складывается по переполненным школам; свободные места в других школах её не уменьшают.")),
     "facility_coverage": (("Service coverage", "Охват услугами"), ("Which buildings are within reach of one kind of service", "Какие здания обслуживает один вид услуг"),
         ("For every building, the distance to the nearest facility is measured along streets and paths, or in a straight line if chosen, and compared with the threshold. Facilities just outside the area are included.",
          "Для каждого здания измеряется расстояние до ближайшего объекта по улицам и дорожкам, либо по прямой, если так выбрано, и сравнивается с порогом. Объекты сразу за границей территории учитываются.")),
@@ -182,6 +195,8 @@ LIMITATIONS = {
     "origins_off_network": ("{n} buildings are more than 100 m from any mapped street or path and count as out of reach.", "Зданий дальше 100 м от любой отмеченной улицы или дорожки: {n}. Они считаются вне доступности."),
     "straight_line": ("Straight-line distance is shorter than the real walk.", "Расстояние по прямой короче настоящего пути."),
     "facility_no_capacity": ("A facility counts when it is on the map; its capacity, opening hours and admission rules are not known.", "Объект учитывается, если он есть на карте; его вместимость, часы работы и правила приёма неизвестны."),
+    "school_numbers": ("The numbers of pupils and places are those of the source. It does not say when they were counted, and buildings opened later are not in them.", "Число учеников и мест взято из источника. Он не указывает, когда их считали, и корпуса, открытые позже, в них не входят."),
+    "schools_unknown": ("Schools without a known number of pupils or places: {n}. They are not in this calculation.", "Школ, где число учеников или мест неизвестно: {n}. В расчёт они не вошли."),
     "extent_edge": ("Facilities beyond the edge of the workspace are not known, so access near the edge may be understated.", "Объекты за краем рабочей области неизвестны, поэтому у края доступность может быть занижена."),
     "buildings_not_people": ("Shares count buildings, not residents: a house and an apartment block weigh the same.", "Доли считаются по зданиям, а не по жителям: частный дом и многоэтажка весят одинаково."),
     "population_estimate": ("Residents are an estimate, not a census: {n} people of the population grid are spread over dwellings in proportion to their floor area. New housing in a scenario does not add residents.", "Число жителей — это оценка, а не перепись: {n} человек из сетки населения распределены по жилым домам пропорционально площади этажей. Новое жильё в сценарии жителей не добавляет."),
@@ -209,6 +224,8 @@ LIMITATIONS = {
 }
 ASSUMPTIONS = {"walking_speed": ("Walking speed {kmh} km/h on every street", "Скорость ходьбы {kmh} км/ч на всех улицах"),
     "shares_of_people": ("Shares of access are shares of residents, not of buildings", "Доли доступности посчитаны по жителям, а не по зданиям"),
+    "sites_among": ("Only the given places are compared: {n}.", "Сравниваются только заданные места: {n}."),
+    "sites_avoided": ("Places turned down by a person and left out: {n}.", "Мест, которые человек посмотрел и отклонил: {n}. Рядом с ними ничего не предлагается."),
     "site_rule": ("A place needs at least {ha} ha of free land", "Для места нужно не меньше {ha} га свободной земли"),
     "transit_speed": ("Average speed of a vehicle {kmh} km/h; the wait is {wait} min where the line has no interval, otherwise half of the interval", "Средняя скорость транспорта {kmh} км/ч; ожидание {wait} мин, если у маршрута нет интервала, иначе половина интервала"),
     "underserved_rule": ("A building is called underserved when at least {n} of {total} kinds of services are out of reach. This rule is a setting, not a planning norm.", "Здание считается зданием с недостаточной доступностью, если недоступны хотя бы {n} из {total} видов услуг. Это настройка расчёта, а не градостроительная норма."),
@@ -231,7 +248,7 @@ def _get(table: dict, key: str, lang: str) -> str:
 
 
 def category(key: str, lang: str) -> str:
-    return _get(CATEGORIES, key, lang)
+    return _get(NAMES, key, lang)
 
 
 def landuse(key: str, lang: str) -> str:

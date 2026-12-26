@@ -20,8 +20,10 @@ from ..geo.effective import Area, State, fingerprint, materialize
 from ..models import Workspace
 from . import people
 
-FACILITY_CATEGORIES = ("school", "healthcare", "park", "public_facility", "transit_stop", "public_space")
-Facility = Literal["school", "healthcare", "park", "public_facility", "transit_stop", "public_space"]
+# "school" and "healthcare" are whole categories (a university and a pharmacy too). Older results use them, so they stay; new questions name the service itself.
+Facility = Literal["general_school", "kindergarten", "clinic", "family_doctor", "pharmacy", "park", "transit_stop", "public_facility", "public_space", "school", "healthcare"]
+DAILY: list[Facility] = ["general_school", "clinic", "park", "transit_stop"]  # what a calculation asks about when nobody has chosen
+COUNTED: list[Facility] = ["general_school", "kindergarten", "clinic", "pharmacy", "park", "public_facility", "transit_stop", "public_space"]  # what is counted around a point
 
 
 class Strict(BaseModel):

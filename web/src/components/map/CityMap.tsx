@@ -21,6 +21,8 @@ interface Props {
   draw?: DrawMode | null; measure?: boolean; hint?: string; onDraw?: (g: Geometry | null) => void
   onPick?: (hits: Picked[], at: [number, number]) => void
   handle?: RefObject<MapHandle | null>; coords?: boolean
+  /** What to say about a cell or an object of the result under the pointer. */
+  tell?: (p: Geo['features'][number]['properties']) => string | null
 }
 
 export function CityMap(props: Props) {
@@ -33,6 +35,7 @@ export function CityMap(props: Props) {
   const [failed, setFailed] = useState<'webgl' | 'basemap' | null>(null)
   const [outside, setOutside] = useState<StyleSpecification | null>(null)
   const [points, setPoints] = useState<[number, number][]>([])
+  const [tip, setTip] = useState<{ x: number; y: number; text: string } | null>(null)
   const [cursor, setCursor] = useState<[number, number] | null>(null)
   const live = useRef({ props, points })
   useEffect(() => { live.current = { props, points } })
@@ -107,10 +110,29 @@ export function CityMap(props: Props) {
     }
     m.on('click', pick)
     m.on('dblclick', (e) => { if (live.current.props.draw && live.current.props.draw !== 'point') { e.preventDefault(); finish() } })
+    // What is under the pointer: the value of the result, or else the name of an object. On a touch screen a tap does the same.
+    let waiting = 0
+    const look = (e: MapMouseEvent) => {
+      cancelAnimationFrame(waiting)
+      waiting = requestAnimationFrame(() => {
+        const { props: p } = live.current
+        if (!ready.current || p.draw) return setTip(null)
+        const layers = m.getStyle().layers.map((l) => l.id)
+        const own = p.tell ? m.queryRenderedFeatures(e.point, { layers: layers.filter((l) => l === 'result-fill' || l === 'result-point' || l === 'result-line') })[0] : undefined
+        const props = own && live.current.props.result?.features[Number(own.id)]?.properties
+        const named = props ? undefined : m.queryRenderedFeatures(e.point, { layers: layers.filter((l) => l.startsWith('data:') && !l.endsWith(':label')) }).find((x) => x.properties.name && !['boundary', 'landuse'].includes(p.layers.find((l) => l.id === x.layer.id.split(':')[1])?.category ?? ''))
+        const text = props ? p.tell!(props) : named ? String(named.properties.name) : null
+        setTip(text ? { x: e.point.x, y: e.point.y, text } : null)
+      })
+    }
+    m.on('mousemove', look)
+    m.on('click', look)
+    m.on('mouseout', () => { cancelAnimationFrame(waiting); setTip(null) })
+    m.on('movestart', () => setTip(null))
     m.on('mousemove', (e) => live.current.props.coords && setCursor([e.lngLat.lng, e.lngLat.lat]))
     const resize = new ResizeObserver(() => m.resize())
     resize.observe(box.current)
-    return () => { resize.disconnect(); m.remove(); map.current = null }
+    return () => { cancelAnimationFrame(waiting); resize.disconnect(); m.remove(); map.current = null }
     // The map is made once per workspace and language; everything else reaches it through the style.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [workspace, locale, f.units])
@@ -149,6 +171,7 @@ export function CityMap(props: Props) {
     <div className="map" role="region" aria-label={label}>
       <div className="gl" ref={box} data-testid="map" />
       {coords && cursor && <div className="coords" aria-hidden="true">{cursor[1].toFixed(5)}, {cursor[0].toFixed(5)}</div>}
+      {tip && <div className="tip" data-testid="tip" style={{ left: tip.x, top: tip.y }}><span>{tip.text}</span></div>}
       {guide && (
         <div className="hint row" role="status">
           <span>{guide}</span>

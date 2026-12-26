@@ -47,7 +47,7 @@ class Args(BaseModel):
 
 AREA_HELP = "Name of a mapped district, 'selected' for the area chosen on the screen, or null for the whole workspace"
 Category = Literal["building", "road", "path", "park", "green", "water", "landuse", "school", "healthcare", "public_facility", "transit_stop", "public_space", "boundary", "tree", "custom", "population", "transit_route"]
-Service = Literal["school", "healthcare", "park", "public_facility", "transit_stop", "public_space"]
+Service = Literal["general_school", "kindergarten", "clinic", "family_doctor", "pharmacy", "park", "public_facility", "transit_stop", "public_space", "school", "healthcare"]
 
 
 class NoArgs(Args):
@@ -61,7 +61,7 @@ class FindArgs(Args):
 
 
 class AreaArgs(Args):
-    kind: Literal["district_overview", "building_density", "land_use", "green_space", "accessibility", "network_check"]
+    kind: Literal["district_overview", "building_density", "land_use", "green_space", "accessibility", "network_check", "school_load"]
     area: str | None = Field(None, description=AREA_HELP, max_length=200)
     minutes: int | None = Field(None, ge=3, le=45, description="Walking time for access analyses")
 
@@ -97,7 +97,7 @@ class UnderservedArgs(TimedArea):
 
 
 class PlacesArgs(TimedArea):
-    category: Literal["park", "school", "healthcare"]
+    category: Literal["park", "general_school", "kindergarten", "clinic", "family_doctor"]
     places: int = Field(5, ge=1, le=10, description="How many places to find")
 
 
@@ -297,8 +297,8 @@ TOOLS = {t.name: t for t in (
     Tool("list_datasets", "List the datasets of the workspace with provider, date, licence and object counts. Call it to check whether data exists.", NoArgs, list_datasets),
     Tool("list_areas", "List the mapped districts whose names can be used as an area.", NoArgs, list_areas),
     Tool("find_objects", "Count and list mapped objects of a category in an area, for example schools in a district.", FindArgs, find_objects),
-    Tool("analyse_area", "Measure one area: overview, building density, land use, green space, walking access to several services, or the state of the pedestrian network.", AreaArgs, analyse_area),
-    Tool("service_coverage", "Share of buildings within a walking time of the nearest facility of one category, and where the gaps are.", CoverageArgs, service_coverage),
+    Tool("analyse_area", "Measure one area: overview, building density, land use, green space, walking access to several services, how full the schools are, or the state of the pedestrian network.", AreaArgs, analyse_area),
+    Tool("service_coverage", "Share of buildings within a walking time of the nearest facility of one kind, and where the gaps are. general_school and clinic are what people usually mean; school and healthcare also count universities and pharmacies.", CoverageArgs, service_coverage),
     Tool("distribution", "Where objects of a category concentrate and whether the pattern is clustered.", DistributionArgs, distribution),
     Tool("compare_areas", "The same indicators for two or more districts side by side.", CompareAreasArgs, compare_areas),
     Tool("all_districts", "A profile of every mapped district: size, built-up share, green share, access to services.", TimedArea, all_districts),

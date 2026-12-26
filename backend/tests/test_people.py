@@ -96,6 +96,18 @@ def test_the_search_for_places_equals_measuring_every_place(db, lived_in, monkey
     assert len(table(quick, "sites")) == 4 and table(quick, "sites") == table(values(db, lived_in, "site_search", ask)[1], "sites")
 
 
+def test_a_person_can_turn_down_a_place_or_give_the_list(db, lived_in):
+    ask = {"category": "healthcare", "minutes": 4, "places": 2}
+    first, second = table(values(db, lived_in, "site_search", ask)[1], "sites")
+    point = lambda row: [row["lon"], row["lat"]]  # noqa: E731
+    others = table(values(db, lived_in, "site_search", {**ask, "avoid": [point(first)]})[1], "sites")
+    assert others and point(first) not in [point(r) for r in others]
+    m, given = values(db, lived_in, "site_search", {**ask, "places": 5, "among": [point(second)]})
+    assert m["sites_found"] == 1 and point(table(given, "sites")[0]) == point(second)
+    m, _ = values(db, lived_in, "site_search", {**ask, "among": [point(first)], "avoid": [point(first)]})
+    assert m["sites_found"] == 0
+
+
 def test_a_bus_takes_people_farther(db, lived_in):
     c = ll(shapely.Point(0, 500))
     ask = {"point": [c.x, c.y], "minutes": 10, "wait_min": 1}
@@ -158,3 +170,43 @@ def test_large_numbers_of_a_limitation_stay_whole():
         Env.limit(env, "population_estimate", n=1439336)
     assert len(env.limitations) == 1 and env.limitations[0]["params"]["n"] == 1439336
     assert "1,439,336 people" in texts.limitation(env.limitations[0], "en") and "1\u202f439\u202f336 человек" in texts.limitation(env.limitations[0], "ru")
+
+
+@pytest.fixture
+def served(db):
+    """A school, a kindergarten, a pharmacy and a clinic, each in its own corner, and a school with numbers."""
+    at = lambda x, y: ll(shapely.Point(x, y))  # noqa: E731
+    ws = make_city(db, objects=[*[o for o in city_objects() if o[0] != "school"], ("school", "school", "School 1", "node/1", at(100, 100)), ("school", "school", "School 2", "node/2", at(110, 100)),
+                                  ("school", "school", "School 3", "node/3", at(120, 100)), ("school", "kindergarten", "Garden", "node/4", at(900, 900)), ("healthcare", "pharmacy", "Pharmacy", "node/5", at(900, 100)), ("healthcare", "clinic", "Clinic", "node/6", at(100, 900))])
+    db.execute(text("""update features set props = cast(case name when 'School 1' then '{"students": "300", "capacity": "200"}' else '{"students": 90, "capacity": 100}' end as jsonb) where name in ('School 1', 'School 2')"""))
+    return ws
+
+
+def test_a_service_is_narrower_than_its_category(db, served):
+    counts = {c: values(db, served, "facility_coverage", {"category": c, "minutes": 5})[0]["facility_count"] for c in ("school", "general_school", "kindergarten", "healthcare", "clinic", "pharmacy")}
+    assert counts == {"school": 4, "general_school": 3, "kindergarten": 1, "healthcare": 2, "clinic": 1, "pharmacy": 1}
+    both = {r[0]: r[1] for r in values(db, served, "accessibility", {"categories": ["school", "general_school", "kindergarten"], "minutes": 5})[1]["result"]["tables"][0]["rows"]}
+    assert both == {"school": 4, "general_school": 3, "kindergarten": 1}  # one object answers to both names
+    with pytest.raises(AtlasError, match="no data|No data"):
+        values(db, served, "facility_coverage", {"category": "family_doctor"})
+
+
+def test_a_new_school_of_a_plan_is_a_school(db, served):
+    before = values(db, served, "facility_coverage", {"category": "general_school", "minutes": 5})[0]
+    planned = plan(db, served, "school", [ll(shapely.Point(900, 900))])  # drawn by hand: nobody has said what kind of school
+    after = values(db, served, "facility_coverage", {"category": "general_school", "minutes": 5}, planned)[0]
+    assert after["facility_count"] == before["facility_count"] + 1 and after["coverage_share"] > before["coverage_share"]
+    assert values(db, served, "facility_coverage", {"category": "kindergarten", "minutes": 5}, planned)[0]["facility_count"] == 1
+    rows = {r[0]["key"]: r for r in values(db, served, "scenario_comparison", {"minutes": 5, "categories": ["general_school", "kindergarten"]}, planned)[1]["result"]["tables"][0]["rows"]}
+    assert rows["access:general_school"][3] > 0 and rows["access:kindergarten"][3] == 0
+
+
+def test_school_load(db, served, city):
+    m, out = values(db, served, "school_load", {})
+    assert (m["schools_known"], m["pupils"], m["places_made"], m["school_load"], m["schools_over"], m["places_lacking"]) == (2, 390, 300, 130, 1, 100)
+    fullest = next(t for t in out["result"]["tables"] if t["key"] == "fullest_schools")["rows"]
+    assert [(r[0], r[4], r[5]) for r in fullest] == [("School 1", 150, 100), ("School 2", 90, 0)]
+    assert {f["properties"]["value"] for f in out["geo"]["features"]} == {"full", "enough"}
+    assert {"code": "schools_unknown", "params": {"n": 1}} in out["result"]["limitations"]
+    with pytest.raises(AtlasError, match="number of pupils"):
+        values(db, city, "school_load", {})

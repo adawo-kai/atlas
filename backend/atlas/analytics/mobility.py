@@ -10,6 +10,7 @@ from ..errors import AtlasError
 from ..geo import crs
 from . import core
 from .core import (
+    DAILY,
     Env,
     Facility,
     Minutes,
@@ -28,7 +29,7 @@ def _limit_m(minutes: float, speed: float) -> float:
 
 
 class CoverageParams(Params):
-    category: Facility = "school"
+    category: Facility = "general_school"
     mode: Literal["network", "straight"] = "network"
     minutes: Minutes = 10
     speed_kmh: Speed = 4.8
@@ -112,7 +113,7 @@ def _by_district(env: Env, xy: np.ndarray, covered: np.ndarray, people: np.ndarr
 
 
 class AccessParams(Params):
-    categories: list[Facility] = Field(default=["school", "healthcare", "park", "transit_stop"], min_length=1, max_length=6)
+    categories: list[Facility] = Field(default=DAILY, min_length=1, max_length=8)
     minutes: Minutes = 15
     speed_kmh: Speed = 4.8
     cell_m: float = Field(100, ge=50, le=500)
@@ -223,13 +224,13 @@ def catchment(env: Env, p: CatchmentParams) -> None:
     steps = sorted(set(p.minutes))
     top = _limit_m(steps[-1], p.speed_kmh)
     dist = core.network.dijkstra(net.graph, directed=False, indices=int(node[0]), limit=top) + extra[0]
-    env.load("eff_fac", list(core.FACILITY_CATEGORIES), 0)
+    env.load("eff_fac", core.COUNTED, 0)
     env.load("eff_b", ["building"], 0)
     b = np.array(env.q("select ST_X(p), ST_Y(p) from (select ST_PointOnSurface(geom) p, id from eff_b) s order by id").all(), dtype=float).reshape(-1, 2)
     bn, bx = net.attach(b)
     bd = np.where(bn >= 0, dist[np.maximum(bn, 0)] + bx, np.inf)
     facilities = {}
-    for c in core.FACILITY_CATEGORIES:
+    for c in core.COUNTED:
         values = []
         for g in core.geoms_of(env, "eff_fac", c):
             nodes, d = net.entries(g)
@@ -241,9 +242,9 @@ def catchment(env: Env, p: CatchmentParams) -> None:
         edges = net.edges_within(dist, limit)
         # The catchment outline is the walked streets widened by 40 m: an illustration, the figures come from the network itself.
         zone = shapely.simplify(shapely.union_all(shapely.buffer(edges, 40, quad_segs=2)), 4) if len(edges) else shapely.Point(x, y).buffer(20)
-        rows.append([m, limit, zone.area, int((bd <= limit).sum()), *[int((facilities[c] <= limit).sum()) for c in core.FACILITY_CATEGORIES]])
+        rows.append([m, limit, zone.area, int((bd <= limit).sum()), *[int((facilities[c] <= limit).sum()) for c in core.COUNTED]])
         shapes.append(feature(env.lonlat(zone), value=m))
-    env.table("catchment", [("minutes", "min"), ("distance", "m"), ("area", "m2"), ("buildings", "count"), *[(c, "count") for c in core.FACILITY_CATEGORIES]], rows)
+    env.table("catchment", [("minutes", "min"), ("distance", "m"), ("area", "m2"), ("buildings", "count"), *[(c, "count") for c in core.COUNTED]], rows)
     env.metric("catchment_area", rows[-1][2], "m2", minutes=steps[-1])
     env.metric("buildings_within", rows[-1][3], "count", minutes=steps[-1])
     env.metric("facilities_within", sum(rows[-1][4:]), "count", minutes=steps[-1])

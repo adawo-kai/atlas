@@ -11,7 +11,7 @@ import { PageHead } from '../shell'
 import { AreaPicker, FACILITIES } from '../workbench'
 import { Button, Dialog, Empty, ErrorNote, Input, JobPill, Load, Progress, Select } from '../ui'
 
-const KINDS = ['service_gaps', 'city_overview', 'district', 'facility_access', 'mobility', 'green_space', 'building_density', 'districts', 'scenario', 'plans', 'history', 'data_quality', 'custom'] as const
+const KINDS = ['service_gaps', 'schools', 'city_overview', 'district', 'facility_access', 'mobility', 'green_space', 'building_density', 'districts', 'scenario', 'plans', 'history', 'data_quality', 'custom'] as const
 
 function NewReport({ onClose }: { onClose: () => void }) {
   const t = useTranslations()

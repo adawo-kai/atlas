@@ -15,6 +15,8 @@ from .mobility import _to_metric
 
 STOP_M, SPACING_M, PIECE_M, DWELL_MIN = 40, 450, 400, 0.4
 
+SEEN = ("general_school", "clinic", "park")  # what is counted at the end of a trip
+
 
 class TransitParams(Params):
     point: Position
@@ -90,7 +92,7 @@ def transit_reach(env: Env, p: TransitParams) -> None:
     walked = dijkstra(net.graph, directed=False, indices=int(node[0]), limit=p.minutes / per_m)[: len(net.xy)] * per_m + first
     ridden = dijkstra(graph, directed=True, indices=int(node[0]), limit=p.minutes)[: len(net.xy)] + first
 
-    env.load("eff_fac", list(core.FACILITY_CATEGORIES))
+    env.load("eff_fac", list(SEEN))
     start = core.buildings(env)
     bn, bx = net.attach(start.xy)
     rows, shapes = [], []
@@ -99,7 +101,7 @@ def transit_reach(env: Env, p: TransitParams) -> None:
         row = [way, int(there.sum())]
         if start.people is not None:
             row.append(round(float(start.people[there].sum())))
-        for c in ("school", "healthcare", "park"):
+        for c in SEEN:
             got = 0
             for g in core.geoms_of(env, "eff_fac", c):
                 nodes, d = net.entries(g)
@@ -109,7 +111,7 @@ def transit_reach(env: Env, p: TransitParams) -> None:
         edges = net.edges_within(dist, p.minutes)
         zone = shapely.simplify(shapely.union_all(shapely.buffer(edges, 45, quad_segs=1)), 6) if len(edges) else shapely.Point(x, y).buffer(20)
         shapes.append(feature(env.lonlat(zone), value=way))
-    env.table("transit_reach", [("way", "value_name"), ("buildings", "count"), *([("people", "count")] if start.people is not None else []), *[(c, "count") for c in ("school", "healthcare", "park")]], rows)
+    env.table("transit_reach", [("way", "value_name"), ("buildings", "count"), *([("people", "count")] if start.people is not None else []), *[(c, "count") for c in SEEN]], rows)
     unit = "people" if start.people is not None else "buildings"
     k = 2 if unit == "people" else 1
     env.metric(f"{unit}_on_foot", rows[0][k], "count", minutes=p.minutes)

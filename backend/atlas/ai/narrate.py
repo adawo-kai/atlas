@@ -13,10 +13,12 @@ def _day(iso: str | None) -> str:
 
 
 TOWARDS = {
-    "park": ("a park", "парка"), "school": ("a school or kindergarten", "школы или садика"), "healthcare": ("healthcare or a pharmacy", "больницы или аптеки"), "transit_stop": ("a stop", "остановки"),
+    "park": ("a park", "парка"), "general_school": ("a school", "школы"), "kindergarten": ("a kindergarten", "детского сада"), "clinic": ("a clinic or hospital", "поликлиники или больницы"), "family_doctor": ("a family doctor", "семейного врача"),
+    "pharmacy": ("a pharmacy", "аптеки"), "school": ("a school or kindergarten", "школы или садика"), "healthcare": ("healthcare or a pharmacy", "больницы или аптеки"), "transit_stop": ("a stop", "остановки"),
     "public_facility": ("a public facility", "общественного учреждения"), "public_space": ("a playground or square", "площадки"),
 }
-NEW = {"park": ("New parks", "Новые парки"), "school": ("New schools", "Новые школы"), "healthcare": ("New clinics", "Новые поликлиники")}
+NEW = {"park": ("New parks", "Новые парки"), "general_school": ("New schools", "Новые школы"), "kindergarten": ("New kindergartens", "Новые детские сады"), "clinic": ("New clinics", "Новые поликлиники"),
+       "family_doctor": ("New family doctors", "Новые семейные врачи"), "school": ("New schools", "Новые школы"), "healthcare": ("New clinics", "Новые поликлиники")}
 
 
 def claims(run: AnalysisRun, lang: str, place: str | None = None) -> list[dict]:
@@ -118,6 +120,10 @@ def claims(run: AnalysisRun, lang: str, place: str | None = None) -> list[dict]:
             place = f" ({z[1]})" if z[1] else ""
             add(f"The largest of {q('underserved_zones')} zones{place} holds {quantity(z[2], 'count', lang)} {noun}; missing most there: {category(z[4], lang).lower()}.",
                 f"Самая большая зона из {q('underserved_zones')}{place}: {quantity(z[2], 'count', lang)} {'зданий' if noun == 'buildings' else 'ячеек'}; чаще всего там не хватает: {category(z[4], lang).lower()}.", "underserved_zones")
+    if k == "school_load":
+        add(f"{q('schools_over')} of {q('schools_known')} schools with known numbers have more pupils than places: {q('school_load')} pupils for every 100 places on average.",
+            f"Учеников больше, чем мест, в школах: {q('schools_over')} из {q('schools_known')}, где числа известны. В среднем на 100 мест приходится {q('school_load')} учеников.", "schools_over", "schools_known", "school_load")
+        add(f"The full schools lack {q('places_lacking')} places.", f"Переполненным школам не хватает мест: {q('places_lacking')}.", "places_lacking")
     if k == "site_search":
         who = next(x for x in ("people", "buildings", "cells") if f"sites_{x}_gain" in m)
         noun = {"people": ("residents", "жителей"), "buildings": ("buildings", "зданий"), "cells": ("cells", "ячеек")}[who]

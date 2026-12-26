@@ -9,6 +9,7 @@ from scipy.sparse.csgraph import connected_components
 
 from ..errors import AtlasError
 from .core import (
+    DAILY,
     Env,
     Facility,
     Minutes,
@@ -54,7 +55,7 @@ def _inside(shape, points: np.ndarray) -> np.ndarray:
 
 
 class ProfileParams(Params):
-    categories: list[Facility] = Field(default=["school", "healthcare", "park", "transit_stop"], min_length=1, max_length=6)
+    categories: list[Facility] = Field(default=DAILY, min_length=1, max_length=8)
     minutes: Minutes = 10
     speed_kmh: Speed = 4.8
     measure: Literal["building_coverage", "green_share", "access_all_share"] = Field("building_coverage", description="What the map shows")
@@ -121,10 +122,10 @@ def district_profile(env: Env, p: ProfileParams) -> None:
 
 
 class UnderservedParams(Params):
-    categories: list[Facility] = Field(default=["school", "healthcare", "park", "transit_stop"], min_length=1, max_length=6)
+    categories: list[Facility] = Field(default=DAILY, min_length=1, max_length=8)
     minutes: Minutes = 10
     speed_kmh: Speed = 4.8
-    missing: int = Field(2, ge=1, le=6, description="A place is underserved when at least this many kinds of services are out of reach")
+    missing: int = Field(2, ge=1, le=8, description="A place is underserved when at least this many kinds of services are out of reach")
     cell_m: float = Field(100, ge=50, le=500)
 
     @model_validator(mode="after")
@@ -189,7 +190,7 @@ def underserved(env: Env, p: UnderservedParams) -> None:
 
 
 class DetourParams(Params):
-    category: Facility = "school"
+    category: Facility = "general_school"
     minutes: Minutes = 10
     speed_kmh: Speed = 4.8
     cell_m: float = Field(100, ge=50, le=500)

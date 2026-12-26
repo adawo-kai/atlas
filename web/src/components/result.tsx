@@ -2,7 +2,7 @@
 import { useLocale, useTranslations } from 'next-intl'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
-import { useMemo, useRef, type ReactNode } from 'react'
+import { useMemo, useRef, type ReactNode, type RefObject } from 'react'
 import { api, download } from '@/lib/api'
 import { useFormat } from '@/lib/format'
 import { bboxOf, roomy, unite } from '@/lib/geo'
@@ -15,7 +15,9 @@ import { Button, Empty, ErrorNote, Loading, Menu, Pill, Progress, useToast } fro
 const NUMERIC = new Set(['m2', 'm', 'pct', 'pp', 'count', 'min', 'per_ha', 'ratio', 'count_of', 'km', 'ha'])
 const isRef = (c: Cell): c is MetricRef => typeof c === 'object' && c !== null
 
-export function ResultTable({ table, limit }: { table: Table; limit?: number }) {
+/** `onShow` is given when the rows of a table are also places on the map; it says which of them are. */
+export function ResultTable({ table, limit, onShow, shown }: { table: Table; limit?: number; onShow?: (name: string) => void; shown?: (name: string) => boolean }) {
+  const t = useTranslations()
   const f = useFormat()
   const byRow = table.columns.some((c) => c.unit === 'metric' || c.unit === 'value')
   const rows = limit ? table.rows.slice(0, limit) : table.rows
@@ -31,6 +33,7 @@ export function ResultTable({ table, limit }: { table: Table; limit?: number }) 
               <tr key={i}>
                 {row.map((cell, j) => {
                   const column = table.columns[j]
+                  if (!j && onShow && !isRef(cell) && cell !== null && shown?.(String(cell))) return <td key={j}><button type="button" className="link" title={t('result.showOnMap')} onClick={() => onShow(String(cell))}>{cell}<span className="vh">, {t('result.showOnMap')}</span></button></td>
                   if (isRef(cell)) return <td key={j}>{cell.label}</td>
                   if (typeof cell !== 'number') return <td key={j} className={j && byRow ? 'right' : ''}>{cell === null ? '–' : column.unit === 'date' ? f.day(cell) : cell}</td>
                   const difference = column.key === 'difference'
@@ -92,11 +95,26 @@ export function Basis({ run }: { run: Run }) {
 
 const BACKDROP = ['road', 'water', 'park', 'boundary']
 
-export function RunMap({ run, changes }: { run: Run; changes?: Change[] }) {
+/** What the map says about the place under the pointer. */
+export function useTell(geo: Geo | null | undefined, title?: string) {
+  const t = useTranslations()
+  const f = useFormat()
+  return useMemo(() => geo ? (p: Geo['features'][number]['properties']) => {
+    if (p.pupils && p.places) return `${p.name}\n${t('tip.pupils', { pupils: f.number(p.pupils), places: f.number(p.places), load: f.number(Math.round((p.pupils / p.places) * 100)) })}`
+    if (geo.title === 'far_share') return t('tip.far', { share: f.number(Number(p.value)), n: f.number(p.n ?? 0) })
+    if (geo.sites?.length) return t('tip.site', { n: p.name ?? '', gain: f.number(Number(p.value)) })
+    const value = typeof p.value === 'number' ? (geo.scale === 'areas' ? '' : f.quantity(p.value, geo.unit || 'count', geo.scale === 'diverging')) : t.has(`kinds.${p.value}`) ? t(`kinds.${p.value}`) : String(p.value)
+    return [p.name && !/^\d+$/.test(p.name) ? p.name : null, [title, value].filter(Boolean).join(': ')].filter(Boolean).join('\n') || null
+  } : undefined, [geo, title, t, f])
+}
+
+export function RunMap({ run, changes, handle: outer }: { run: Run; changes?: Change[]; handle?: RefObject<MapHandle | null> }) {
   const ws = useWorkspace()
   const layers = useLayers()
-  const handle = useRef<MapHandle | null>(null)
+  const own = useRef<MapHandle | null>(null)
+  const handle = outer ?? own
   const t = useTranslations()
+  const tell = useTell(run.geo)
   const quiet = useMemo(() => (layers.data?.items ?? []).filter((l) => l.category && (BACKDROP.includes(l.category) || (l.category === 'transit_route' && run.kind === 'transit_reach')) && l.version_id).map((l) => ({ ...l, visible: true, opacity: l.category === 'road' ? 0.5 : 0.45, filter: null, style: { label: l.category === 'boundary' } })), [layers.data, run.kind])
   // The map opens on the result itself: a walk from one house is lost on a map of a whole city.
   const box = useMemo(() => roomy(unite((run.geo?.features ?? []).map((x) => bboxOf(x.geometry)))), [run.geo])
@@ -104,7 +122,7 @@ export function RunMap({ run, changes }: { run: Run; changes?: Change[] }) {
   const area = run.params.area as { type?: string } | undefined
   return (
     <figure className="stack tight">
-      <div className="framed"><CityMap workspace={ws.data.id} bbox={box ?? ws.data.bbox} layers={quiet} label={t('result.mapOf', { title: run.title })} result={run.geo} changes={changes} selected={run.geo.sites?.length ? { type: 'GeometryCollection', geometries: run.geo.sites } : null} outline={run.result!.area.name || (area?.type && area.type !== 'workspace') ? run.result!.area.outline : null} handle={handle} /></div>
+      <div className="framed"><CityMap workspace={ws.data.id} bbox={box ?? ws.data.bbox} layers={quiet} label={t('result.mapOf', { title: run.title })} result={run.geo} tell={tell} changes={changes} selected={run.geo.sites?.length ? { type: 'GeometryCollection', geometries: run.geo.sites } : null} outline={run.result!.area.name || (area?.type && area.type !== 'workspace') ? run.result!.area.outline : null} handle={handle} /></div>
       <figcaption className="row between wrap"><Legend geo={run.geo} /></figcaption>
     </figure>
   )
@@ -136,16 +154,19 @@ export function RunActions({ run, onDeleted }: { run: Run; onDeleted?: () => voi
   )
 }
 
+/** A new place is an object of the data: its category and its kind. */
+const NEW_OBJECT: Record<string, [string, string]> = { general_school: ['school', 'school'], kindergarten: ['school', 'kindergarten'], clinic: ['healthcare', 'clinic'], family_doctor: ['healthcare', 'family_medicine'] }
+
 /** The found places become a scenario, so that they can be moved, compared and reported like any other plan. */
 function PlanFromSites({ run }: { run: Run }) {
   const t = useTranslations()
   const router = useRouter()
   const id = useWsId()
   const can = useCan()
-  const sites = run.geo?.sites ?? [], category = String(run.params.category)
-  const make = useWrite<void, Scenario>(async (_, base) => {
-    const plan = await api<Scenario>(`${base}/scenarios`, { body: { name: t(`plan.${category}`), description: t('plan.about') } })
-    for (const [i, geometry] of sites.entries()) await api(`${base}/scenarios/${plan.id}/changes`, { body: { op: 'add', category, name: t('plan.place', { n: i + 1 }), geometry } })
+  const sites = run.geo?.sites ?? [], category = String(run.params.category), [base, kind] = NEW_OBJECT[category] ?? [category, null]
+  const make = useWrite<void, Scenario>(async (_, path) => {
+    const plan = await api<Scenario>(`${path}/scenarios`, { body: { name: t(`plan.${category}`), description: t('plan.about') } })
+    for (const [i, geometry] of sites.entries()) await api(`${path}/scenarios/${plan.id}/changes`, { body: { op: 'add', category: base, kind, name: t('plan.place', { n: i + 1 }), geometry } })
     return plan
   }, ['scenarios', 'overview'], (plan) => router.push(`/w/${id}/scenarios/${plan.id}`))
   if (!sites.length || !can('scenario.edit')) return null
@@ -158,6 +179,14 @@ export function RunView({ id, onDeleted, changes, head = true, extra }: { id: st
   const f = useFormat()
   const run = useRun(id)
   const r = run.data
+  const map = useRef<MapHandle | null>(null), frame = useRef<HTMLDivElement>(null)
+  const places = useMemo(() => new Map((r?.geo?.features ?? []).filter((x) => x.properties.name).map((x) => [x.properties.name!, x])), [r])
+  const show = (name: string) => {
+    const at = places.get(name)
+    if (!at) return
+    frame.current?.scrollIntoView({ block: 'center', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' })
+    map.current?.fit(roomy(bboxOf(at.geometry))!, 15.5)
+  }
   if (run.error) return <ErrorNote error={run.error} />
   if (!r) return <Loading height={320} />
   if (r.status === 'queued' || r.status === 'running') return <div className="panel stack" role="status"><h2>{t('result.running', { title: r.title })}</h2><Progress value={r.status === 'running' ? 45 : 10} label={t('status.running')} /><p className="muted">{t('result.runningText')}</p></div>
@@ -178,8 +207,8 @@ export function RunView({ id, onDeleted, changes, head = true, extra }: { id: st
       {main.length > 0 && <dl className="kpis">{main.slice(0, 8).map((m) => { const [n, u] = f.parts(m.value!, m.unit); return <div key={m.key + m.label} className="kpi"><dt>{m.label}</dt><dd>{n}<small>{u}</small></dd><p>{t(`kind.${m.kind}`)}</p></div> })}</dl>}
       {r.kind === 'site_search' && <PlanFromSites run={r} />}
       {extra}
-      <RunMap run={r} changes={changes} />
-      {r.result!.tables.filter((x) => x.rows.length).map((x) => <section key={x.key} className="stack tight"><h2>{x.title}</h2><ResultTable table={x} /></section>)}
+      <div ref={frame}><RunMap run={r} changes={changes} handle={map} /></div>
+      {r.result!.tables.filter((x) => x.rows.length).map((x) => <section key={x.key} className="stack tight"><h2>{x.title}</h2><ResultTable table={x} onShow={show} shown={(name) => places.has(name)} /></section>)}
       <Basis run={r} />
     </div>
   )

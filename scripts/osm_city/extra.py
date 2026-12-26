@@ -2,12 +2,14 @@
 
     uv run --no-project --with rasterio --with shapely python scripts/osm_city/extra.py people <folder> <population.tif> <date>
     python scripts/osm_city/extra.py routes <folder> <country.osm.pbf> <date> <relation id>,<relation id>...
+    python scripts/osm_city/extra.py taken <folder> <country.osm.pbf> <date>
     python scripts/osm_city/bishkek_bus.py <folder>          the lines of Bishkek as the city publishes them
     python scripts/osm_city/extra.py add <folder> "<name of the city in ATLAS>"
 
 People: the grid of WorldPop, https://data.worldpop.org (CC BY 4.0), "Global_2015_2030 ... constrained". A cell belongs to the city when its centre lies in the outline of city.json.
 Routes: only lines named by their relation, because old lines stay on the map for years. Those make files, "add" puts them into a city; what the city already has stays as it is, only the lines of the city take the place of the few from OpenStreetMap.
-Run the last three with the Python of backend/.venv.
+Taken land: markets, prisons, car parks, railway lines and the like, so that nothing new is proposed on them.
+Run the last four with the Python of backend/.venv.
 """
 import gzip
 import json
@@ -30,6 +32,9 @@ WORDS = {
     "lines": ("transit_route", ("City bus lines", "Buses, electric buses and minibuses of the city and its suburbs, each direction on its own", "No timetable and no intervals. Some lines are drawn roughly. Night variants are left out. Suburban lines are cut at the edge of the map."),
               ("Маршруты города", "Автобусы, электробусы и микроавтобусы города и пригорода, каждое направление отдельно", "Расписания и интервалов нет. Некоторые линии нарисованы грубо. Ночные варианты не вошли. Пригородные маршруты обрезаны по краю карты.")),
 }
+WORDS["taken"] = ("custom", ("Land in other use", "Markets, prisons, car parks, petrol stations, railway lines", "Only what is on the map. Used by “Where to build”, so that nothing is proposed there."),
+                  ("Занятая земля", "Рынки, тюрьмы, стоянки, заправки, железные дороги", "Только то, что есть на карте. Нужно расчёту «Где построить», чтобы он не предлагал эти места."))
+TAKEN = {"amenity": ("marketplace", "prison", "parking", "fuel", "bus_station", "grave_yard"), "railway": ("rail", "light_rail"), "power": ("substation",)}
 CITY_HALL = {"provider": "Мэрия Бишкека, портал e-meria.kg", "source_url": "https://e-meria.kg/transport-map", "license": "Not stated by the source: ask cdt@meria.kg before publishing",
              "attribution": "© Мэрия города Бишкек, e-meria.kg", "scale_note": "Lines drawn along streets, usually within 25 m of them"}
 SOURCES = {"people": WORLDPOP, "lines": CITY_HALL}
@@ -86,6 +91,20 @@ def routes(folder: Path, pbf: str, observed: str, relations: str) -> None:
     write(folder, "routes", out, observed)
 
 
+def taken(folder: Path, pbf: str, observed: str) -> None:
+    from extract import read
+    extent, out, seen = extent_of(folder), [], set()
+    shapely.prepare(extent)
+    for layer in ("lines", "multipolygons"):
+        for ref, tags, geom in read(pbf, layer, extent.bounds):
+            kind = next((v for k, values in TAKEN.items() if (v := tags.get(k)) in values), None)
+            if kind is None or ref in seen or not extent.intersects(geom) or tags.get("tunnel") == "yes" or tags.get("parking") == "underground":
+                continue
+            seen.add(ref)
+            out.append({"type": "Feature", "id": ref, "geometry": json.loads(shapely.to_geojson(geom)), "properties": {"atlas:kind": "railway" if "railway" in tags and kind in TAKEN["railway"] else kind} | {k: v for k, v in tags.items() if k in ("name", "name:ru")}})
+    write(folder, "taken", out, observed)
+
+
 def add(folder: Path, title: str) -> None:
     from sqlalchemy import select
 
@@ -129,7 +148,7 @@ def add(folder: Path, title: str) -> None:
 
 
 if __name__ == "__main__":
-    commands = {"people": (people, 5), "routes": (routes, 6), "add": (add, 4)}
+    commands = {"people": (people, 5), "routes": (routes, 6), "taken": (taken, 5), "add": (add, 4)}
     if len(sys.argv) < 2 or sys.argv[1] not in commands or len(sys.argv) != commands[sys.argv[1]][1]:
         sys.exit(__doc__)
     commands[sys.argv[1]][0](Path(sys.argv[2]), *sys.argv[3:])
