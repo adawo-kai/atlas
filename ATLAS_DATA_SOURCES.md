@@ -62,6 +62,27 @@ uv run --no-project --with rasterio --with shapely python scripts/osm_city/extra
 python scripts/osm_city/extra.py add <folder> "Бишкек, весь город"
 ```
 
+## Schools, kindergartens, family doctors
+
+| Data | Source | Read on | Licence |
+| --- | --- | --- | --- |
+| 130 general schools, 6 special schools, 102 kindergartens; pupils and places of 84 schools | the open list of the city hall (e-meria.kg), news of the city hall, Kaktus, 24.kg, Kabar and open.kg for the newest ones | 27 December 2026 | **not stated** |
+| 55 places of family medicine | the open directory of the family medicine centres and 24.kg; private telephone numbers were not used | 27 December 2026 | **not stated** |
+
+```
+python scripts/osm_city/bishkek_services.py make <folder>
+python scripts/osm_city/bishkek_services.py load <folder> "Бишкек, весь город"
+```
+
+- **Why.** In OpenStreetMap "school" also holds kindergartens, universities, courses and driving schools, and "healthcare" is mostly pharmacies and laboratories. Counting them together made the city look better than it is: 389,000 residents farther than 10 minutes from a school became 565,637, 519,000 without a clinic became 723,003.
+- `load` makes a new version of the dataset of services. The former version stays and can be made active again.
+- The list has no date. Its field `yearConstruction` holds the number of places (read from how the site itself uses it). New buildings may be missing, so the real lack of places may be smaller.
+- Four schools of the list were not found on the map. About 15 addresses of doctors and 3 new schools are placed approximately (`approx`).
+
+## Land in other use
+
+`python scripts/osm_city/extra.py taken <folder> <country.osm.pbf> <date>`: markets, prisons, car parks, petrol stations, substations and railway lines of OpenStreetMap (1,132 objects). "Where to build" does not propose anything on them.
+
 ## Bus lines
 
 | Data | Source | Read on | Licence |

@@ -32,6 +32,16 @@ test('the first screen says what is far, and a found place becomes a scenario', 
   const map = (await run.locator('.gl canvas').boundingBox())!
   await page.mouse.move(map.x + map.width / 2, map.y + map.height / 2, { steps: 4 })
   await expect(page.getByTestId('tip')).toBeVisible()
+  // A list of plots of one's own: only they are compared, and a line that is no place is named.
+  await open(page, 'mobility?kind=site_search')
+  const own = page.getByLabel(say('form.among'))
+  await own.fill('somewhere')
+  await expect(page.getByText(/Not a place in this city, lines: 1/)).toBeVisible()
+  await expect(page.getByRole('button', { name: say('form.calculate') })).toBeDisabled()
+  const [lat, lon] = first.match(/\d+\.\d{5}/g)!
+  await own.fill(`${lat}, ${lon}`)
+  await page.getByRole('button', { name: say('form.calculate') }).click()
+  await expect(run.getByText(/Only the given places are compared: 1/)).toBeVisible({ timeout: 60_000 })
   await run.getByRole('button', { name: /^Make a scenario/ }).click()
   await page.waitForURL(/scenarios\/[0-9a-f-]{36}$/)
   await expect(page.getByRole('button', { name: 'Place 1' })).toBeVisible()

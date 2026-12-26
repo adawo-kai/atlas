@@ -43,6 +43,8 @@ const polygonOrLine = (type: string): FilterSpecification => ['==', ['geometry-t
 export interface Drawing { points: [number, number][]; closed: boolean }
 export interface Scene { origin: string; workspace: string; layers: Layer[]; basemap: Basemap; outside?: StyleSpecification | null; result?: Geo | null; resultOpacity?: number; changes?: Change[]; before?: FeatureCollection | null; selected?: Geometry | null; outline?: Geometry | null; drawing?: Drawing | null }
 
+const middle = (g: Geometry) => { const ring = g.type === 'Polygon' ? g.coordinates[0].slice(1) : []; return [0, 1].map((k) => ring.reduce((sum, p) => sum + p[k], 0) / ring.length) }
+
 /** The whole map as one description. MapLibre compares it with the previous one and changes only the difference. */
 export function buildStyle(s: Scene): StyleSpecification {
   const outside = s.outside ?? null
@@ -77,11 +79,14 @@ export function buildStyle(s: Scene): StyleSpecification {
   }
   const proposed = (s.changes ?? []).filter((c) => c.geometry)
   if (proposed.length) {
+    geojson('changes-far', { type: 'FeatureCollection', features: proposed.filter((c) => c.geometry!.type === 'Polygon').map((c) => ({ type: 'Feature', geometry: { type: 'Point', coordinates: middle(c.geometry!) }, properties: { _c: CHANGE[c.op] } })) })
     geojson('changes', { type: 'FeatureCollection', features: proposed.map((c) => ({ type: 'Feature', geometry: c.geometry!, properties: { id: c.id, name: c.name, _c: CHANGE[c.op] } })) })
     style.layers.push(
       { id: 'change-fill', type: 'fill', source: 'changes', filter: polygonOrLine('Polygon'), paint: { 'fill-color': ['get', '_c'], 'fill-opacity': 0.4 } },
       { id: 'change-line', type: 'line', source: 'changes', paint: { 'line-color': ['get', '_c'], 'line-width': 2.4 } },
       { id: 'change-point', type: 'circle', source: 'changes', filter: polygonOrLine('Point'), paint: { 'circle-color': ['get', '_c'], 'circle-radius': 7, 'circle-stroke-color': '#fff', 'circle-stroke-width': 2 } },
+      // A plot of a hundred metres cannot be seen on a map of a whole city, so from afar it is a dot.
+      { id: 'change-far', type: 'circle', source: 'changes-far', maxzoom: 14, paint: { 'circle-color': ['get', '_c'], 'circle-radius': 7, 'circle-stroke-color': '#fff', 'circle-stroke-width': 2 } },
     )
   }
   if (s.outline) {
@@ -99,7 +104,6 @@ export function buildStyle(s: Scene): StyleSpecification {
   }
   if (s.result?.sites?.length) {
     // On a map of a whole city a found place is a few pixels wide, so its number from the table marks it.
-    const middle = (g: Geometry) => { const ring = g.type === 'Polygon' ? g.coordinates[0].slice(1) : []; return [0, 1].map((k) => ring.reduce((sum, p) => sum + p[k], 0) / ring.length) }
     geojson('sites', { type: 'FeatureCollection', features: s.result.sites.filter((g) => g.type === 'Polygon').map((g, i) => ({ type: 'Feature', geometry: { type: 'Point', coordinates: middle(g) }, properties: { n: String(i + 1) } })) })
     style.layers.push(
       { id: 'site-point', type: 'circle', source: 'sites', maxzoom: 16, paint: { 'circle-color': '#131416', 'circle-radius': 11, 'circle-stroke-color': '#fff', 'circle-stroke-width': 2 } },

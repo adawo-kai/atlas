@@ -12,7 +12,7 @@ import type { Cell, Change, Geo, MetricRef, Run, Scenario, Source, Table } from 
 import { CityMap, type MapHandle } from './map'
 import { Button, Empty, ErrorNote, Loading, Menu, Pill, Progress, useToast } from './ui'
 
-const NUMERIC = new Set(['m2', 'm', 'pct', 'pp', 'count', 'min', 'per_ha', 'ratio', 'count_of', 'km', 'ha'])
+const NUMERIC = new Set(['m2', 'm', 'pct', 'pp', 'count', 'degree', 'min', 'per_ha', 'ratio', 'count_of', 'km', 'ha'])
 const isRef = (c: Cell): c is MetricRef => typeof c === 'object' && c !== null
 
 /** `onShow` is given when the rows of a table are also places on the map; it says which of them are. */
@@ -102,7 +102,7 @@ export function useTell(geo: Geo | null | undefined, title?: string) {
   return useMemo(() => geo ? (p: Geo['features'][number]['properties']) => {
     if (p.pupils && p.places) return `${p.name}\n${t('tip.pupils', { pupils: f.number(p.pupils), places: f.number(p.places), load: f.number(Math.round((p.pupils / p.places) * 100)) })}`
     if (geo.title === 'far_share') return t('tip.far', { share: f.number(Number(p.value)), n: f.number(p.n ?? 0) })
-    if (geo.sites?.length) return t('tip.site', { n: p.name ?? '', gain: f.number(Number(p.value)) })
+    if (geo.sites?.length && geo.title !== 'sites_cells_gain') return t(geo.title === 'sites_people_gain' ? 'tip.site' : 'tip.siteBuildings', { n: p.name ?? '', gain: f.number(Number(p.value)) })
     const value = typeof p.value === 'number' ? (geo.scale === 'areas' ? '' : f.quantity(p.value, geo.unit || 'count', geo.scale === 'diverging')) : t.has(`kinds.${p.value}`) ? t(`kinds.${p.value}`) : String(p.value)
     return [p.name && !/^\d+$/.test(p.name) ? p.name : null, [title, value].filter(Boolean).join(': ')].filter(Boolean).join('\n') || null
   } : undefined, [geo, title, t, f])
@@ -218,7 +218,9 @@ export function RunView({ id, onDeleted, changes, head = true, extra }: { id: st
   if (r.status === 'queued' || r.status === 'running') return <div className="panel stack" role="status"><h2>{t('result.running', { title: r.title })}</h2><Progress value={r.status === 'running' ? 45 : 10} label={t('status.running')} /><p className="muted">{t('result.runningText')}</p></div>
   if (r.status === 'failed') return <Empty title={t('result.failed', { title: r.title })}>{r.error_code && t.has(`errors.${r.error_code}`) ? t(`errors.${r.error_code}`) : r.error}</Empty>
   const hypothetical = !!r.scenario
-  const main = r.result!.metrics.filter((m) => m.value !== null)
+  const known = r.result!.metrics.filter((m) => m.value !== null)
+  // What was assumed is one line: tiles are for what was found, and the map should not slide below them.
+  const main = known.filter((m) => m.kind !== 'assumption'), given = known.filter((m) => m.kind === 'assumption')
   const [first, ...rest] = r.statements ?? []
   return (
     <div className="stack" style={{ gap: 24 }} data-testid="run" data-kind={r.kind}>
@@ -231,6 +233,7 @@ export function RunView({ id, onDeleted, changes, head = true, extra }: { id: st
       {hypothetical && <p className="note warning">{t('result.hypothetical')}</p>}
       {first && <div className="stack tight"><p className="finding"><strong>{first.text}</strong></p>{rest.length > 0 && <ul className="bullets">{rest.map((s) => <li key={s.text}>{s.text}</li>)}</ul>}</div>}
       {main.length > 0 && <dl className="kpis">{main.slice(0, 8).map((m) => { const [n, u] = f.parts(m.value!, m.unit); return <div key={m.key + m.label} className="kpi"><dt>{m.label}</dt><dd>{n}<small>{u}</small></dd><p>{t(`kind.${m.kind}`)}</p></div> })}</dl>}
+      {given.length > 0 && <p className="muted small">{t('kind.assumption')}: {given.map((m) => { const [n, u] = f.parts(m.value!, m.unit); return `${m.label.toLowerCase()} ${n} ${u}`.trim() }).join(', ')}</p>}
       {r.kind === 'site_search' && <PlanFromSites run={r} />}
       {extra}
       <div ref={frame}><RunMap run={r} changes={changes} handle={map} /></div>

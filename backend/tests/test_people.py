@@ -104,8 +104,9 @@ def test_a_person_can_turn_down_a_place_or_give_the_list(db, lived_in):
     assert others and point(first) not in [point(r) for r in others]
     m, given = values(db, lived_in, "site_search", {**ask, "places": 5, "among": [point(second)]})
     assert m["sites_found"] == 1 and point(table(given, "sites")[0]) == point(second)
-    m, _ = values(db, lived_in, "site_search", {**ask, "among": [point(first)], "avoid": [point(first)]})
-    assert m["sites_found"] == 0
+    assert "sites_among_left" not in str(given["result"]["limitations"])
+    m, none = values(db, lived_in, "site_search", {**ask, "among": [point(first)], "avoid": [point(first)]})
+    assert m["sites_found"] == 0 and "sites_among_left" in str(none["result"]["limitations"])
 
 
 def test_a_bus_takes_people_farther(db, lived_in):

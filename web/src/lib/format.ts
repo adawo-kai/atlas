@@ -21,6 +21,7 @@ export function makeFormat(locale: string, units: Units) {
     }
     if (unit === 'm2') return a >= 1e7 ? [fixed(v / 1e6, 2), name('km2')] : a >= 1e4 ? [fixed(v / 1e4, a >= 1e5 ? 1 : 2), name('ha')] : [number(v), name('m2')]
     if (unit === 'm') return a >= 1000 ? [fixed(v / 1000, 2), name('km')] : [number(v), name('m')]
+    if (unit === 'degree') return [v.toFixed(5), ''] // a metre or so, with a point in every language: this is what maps accept
     if (unit === 'pct') return [fixed(v, 1), '%']
     if (unit === 'pp') return [fixed(v, a > 0 && a < 0.1 ? 2 : 1), name('pp')]
     if (unit === 'min') return [number(v, 1), name('min')]

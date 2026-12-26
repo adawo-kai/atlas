@@ -12,6 +12,7 @@ test('3. the map: layers, search, an object and its source', async ({ page }) =>
   await mapReady(page)
   const buildings = page.getByRole('checkbox', { name: /^Buildings/ })
   const shown = () => page.getByTestId('map').evaluate((el) => (el as unknown as { atlasMap: { queryRenderedFeatures: () => { layer: { id: string }; sourceLayer?: string; properties: { levels?: number } }[] } }).atlasMap.queryRenderedFeatures().length)
+  await expect.poll(shown).toBeGreaterThan(0)
   const all = await shown()
   await buildings.uncheck()
   await expect.poll(shown).toBeLessThan(all)

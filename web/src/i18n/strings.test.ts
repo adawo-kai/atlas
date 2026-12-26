@@ -25,7 +25,7 @@ describe('texts of the interface', () => {
   it.each(['en', 'ru'] as const)('every %s message can be formatted', (locale) => {
     const problems: string[] = []
     const t = createTranslator({ locale, messages: messagesFor(locale), onError: (e) => problems.push(e.message) }) as (k: string, v: Record<string, string | number>) => string
-    const values = { n: 3, now: 'x', name: 'A', from: 1, to: 2, total: 9, date: 'd', by: 'b', email: 'e', role: 'r', what: 'w', title: 't', model: 'm', v: '1', pct: 5, id: '1', datasets: 2, features: 1200, input: 1, output: 2, minutes: 10, share: 40, gain: 1200, pupils: 900, places: 600, load: 150 }
+    const values = { n: 3, now: 'x', name: 'A', from: 1, to: 2, total: 9, date: 'd', by: 'b', email: 'e', role: 'r', what: 'w', title: 't', model: 'm', v: '1', pct: 5, id: '1', datasets: 2, features: 1200, input: 1, output: 2, minutes: 10, share: 40, gain: 1200, pupils: 900, places: 600, load: 150, lines: '1, 2' }
     for (const k of keys) expect(t(k, values)).not.toMatch(/[{}]/)
     expect(problems).toEqual([])
   })

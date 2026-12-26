@@ -17,7 +17,7 @@ The browser talks to one address. The web server (`web/server.mjs`, Next.js insi
 | `access.py` | Who is asking, which organization and city, which role. All routes of a city start here |
 | `api/` | Routes by subject: auth, organizations, data, maps, analysis, scenarios, reports, ai, collaboration |
 | `geo/` | File reading (`importer`; only a Shapefile goes through GDAL, the reason is written there), validation and storing (`ingest`), coordinate systems (`crs`), the state of a city with or without a scenario (`effective`) |
-| `analytics/` | 19 calculations. `people.py` spreads the grid of residents over dwellings, `sites.py` looks for places to build, `transit.py` adds lines to the street network. Each declares its parameters, metrics, tables, map, assumptions and limits. `network.py` is the pedestrian graph |
+| `analytics/` | 20 calculations. `people.py` spreads the grid of residents over dwellings, `sites.py` looks for places to build, `schools.py` compares pupils with places, `transit.py` adds lines to the street network. Each declares its parameters, metrics, tables, map, assumptions and limits. `network.py` is the pedestrian graph |
 | `ai/` | `tools` (typed, limited to one city), `planner` (local rules), `provider` (Claude), `copilot`, `agents`, `narrate` (sentences from results) |
 | `reports/` | Builds a report from stored runs; HTML with Jinja, PDF with Typst, maps in SVG |
 | `jobs.py` | Queue on `FOR UPDATE SKIP LOCKED`, lease, retry, cleaning. A second worker (`ATLAS_WORKER_HELPER=true`) only takes jobs; archives and cleaning stay with the first |

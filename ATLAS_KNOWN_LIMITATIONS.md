@@ -28,7 +28,8 @@ Read this before relying on a result or opening ATLAS to other people.
 - A scenario is a comparison under assumptions. It does not predict traffic, prices, demand or behaviour, and does not check ownership, rules or cost.
 
 - Residents are an estimate (see `ATLAS_DATA_SOURCES.md`). New housing in a scenario does not add people. The demonstration city has no grid of residents and is still counted in buildings.
-- "Where to build" knows only what is mapped. Free land is often a yard, and nothing is known about its owner, slope, pipes or plans. Every place has to be checked on the spot.
+- "Where to build" knows only what is mapped. Free land is often a yard, and nothing is known about its owner, slope, pipes or plans. Every place has to be checked on the spot. For Bishkek about eighty proposals were looked at from above and turned down before thirty were left: substations, yards, car parks and building sites are often not on the map. A person can turn down a place (`avoid`) or give a list of plots (up to 60).
+- The load of schools rests on a list without a date and says nothing about shifts.
 
 ## Product
 

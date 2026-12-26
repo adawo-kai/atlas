@@ -81,7 +81,7 @@ def site_search(env: Env, p: SitesParams) -> None:
     # A place helps nobody farther than the limit in a straight line, so that sum is the most it can bring. Places are measured from the most promising
     # on, and the search for the next one ends when no unmeasured place can beat the best measured one: the result is that of measuring them all.
     need = np.flatnonzero(far & (weight > 0))
-    chosen, places = [], []
+    chosen, places, asked = [], [], []
     if len(need):
         xy, w = r.start.xy[need], weight[need].copy()
         base = np.floor(xy / CELL_M).astype(int)
@@ -132,6 +132,8 @@ def site_search(env: Env, p: SitesParams) -> None:
             at = env.lonlat(c)
             place = next((n for n, s in districts if s.contains(c)), None)
             places.append([k, place, round(gain_), site.area, round(at.y, 5), round(at.x, 5)])
+    if p.among and len(chosen) < min(p.places, len(asked) or len(p.among)):
+        env.limit("sites_among_left", n=(len(asked) or len(p.among)) - len(chosen))
     brought = sum(g for _, g, _ in chosen)
     env.metric("sites_found", len(chosen), "count")
     env.metric(f"sites_{noun}_gain", round(brought), "count")

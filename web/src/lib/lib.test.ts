@@ -63,3 +63,7 @@ describe('address to return to after signing in', () => {
     for (const bad of ['//evil.example', '/\\evil.example', 'https://evil.example', 'javascript:alert(1)', null, '/a\nb']) expect(safeNext(bad)).toBe('/w')
   })
 })
+
+it('writes a coordinate so that a map accepts it', () => {
+  for (const locale of ['en', 'ru']) expect(makeFormat(locale, 'metric').quantity(42.8556, 'degree')).toBe('42.85560')
+})
