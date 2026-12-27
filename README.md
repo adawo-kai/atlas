@@ -5,7 +5,7 @@
 Urban intelligence and digital twin platform. ATLAS brings the map, the data, the calculations, the what-if scenarios and the reports of a city into one place, and shows for every figure which data and which method it comes from.
 
 [![CI](https://github.com/adawo-kai/atlas/actions/workflows/ci.yml/badge.svg)](https://github.com/adawo-kai/atlas/actions/workflows/ci.yml)
-![Python](https://img.shields.io/badge/Python-3.13-1F6B7A) ![FastAPI](https://img.shields.io/badge/FastAPI-1F6B7A) ![PostGIS](https://img.shields.io/badge/PostgreSQL_17-PostGIS-1F6B7A) ![Next.js](https://img.shields.io/badge/Next.js-MapLibre-1F6B7A)
+Python 3.13 · FastAPI · PostgreSQL 17 with PostGIS · Next.js · MapLibre
 
 **По-русски.** ATLAS это цифровая копия города. На карте видно каждое здание, парк и улицу. Можно спросить, где не хватает парков и как далеко идти до школы, нарисовать новый парк и увидеть, что изменится, а потом скачать отчёт. Демо показывает центр Бишкека на открытых данных. [Как запустить](docs/launch.ru.md)
 
@@ -39,7 +39,7 @@ ATLAS is a planning tool. A scenario shows a **modeled result under the selected
 ## How it is built
 
 ```mermaid
-flowchart LR
+flowchart TB
   B[Browser<br>Next.js, MapLibre] -->|/api/v1| A[FastAPI]
   A --> D[(PostgreSQL<br>PostGIS)]
   W[Worker<br>calculations, reports, backups] --> D
