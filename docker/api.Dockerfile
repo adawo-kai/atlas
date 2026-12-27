@@ -1,4 +1,4 @@
-# API and worker. Not built yet on the development computer, see ATLAS_KNOWN_LIMITATIONS.md.
+# API and worker. Not built yet on the development computer, see docs/known-limitations.md.
 FROM python:3.13-slim-bookworm
 COPY --from=ghcr.io/astral-sh/uv:latest /uv /bin/uv
 # pg_dump and pg_restore for archives must not be older than the server (17), Debian 12 itself has 15.

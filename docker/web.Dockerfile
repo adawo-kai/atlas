@@ -1,4 +1,4 @@
-# Not built yet on the development computer, see ATLAS_KNOWN_LIMITATIONS.md.
+# Not built yet on the development computer, see docs/known-limitations.md.
 FROM node:24-bookworm-slim AS build
 WORKDIR /app
 ENV NEXT_TELEMETRY_DISABLED=1

@@ -62,22 +62,9 @@ uv run --no-project --with rasterio --with shapely python scripts/osm_city/extra
 python scripts/osm_city/extra.py add <folder> "Бишкек, весь город"
 ```
 
-## Schools, kindergartens, family doctors
+## Lists of the city that are not here
 
-| Data | Source | Read on | Licence |
-| --- | --- | --- | --- |
-| 130 general schools, 6 special schools, 102 kindergartens; pupils and places of 84 schools | the open list of the city hall (e-meria.kg), news of the city hall, Kaktus, 24.kg, Kabar and open.kg for the newest ones | 27 December 2026 | **not stated** |
-| 55 places of family medicine | the open directory of the family medicine centres and 24.kg; private telephone numbers were not used | 27 December 2026 | **not stated** |
-
-```
-python scripts/osm_city/bishkek_services.py make <folder>
-python scripts/osm_city/bishkek_services.py load <folder> "Бишкек, весь город"
-```
-
-- **Why.** In OpenStreetMap "school" also holds kindergartens, universities, courses and driving schools, and "healthcare" is mostly pharmacies and laboratories. Counting them together made the city look better than it is: 389,000 residents farther than 10 minutes from a school became 565,637, 519,000 without a clinic became 723,003.
-- `load` makes a new version of the dataset of services. The former version stays and can be made active again.
-- The list has no date. Its field `yearConstruction` holds the number of places (read from how the site itself uses it). New buildings may be missing, so the real lack of places may be smaller.
-- Four schools of the list were not found on the map. About 15 addresses of doctors and 3 new schools are placed approximately (`approx`).
+On the working computer ATLAS has also been tried with two open lists of the city hall of Bishkek: schools with their pupils and places, and the lines of public transport. The source states no licence, so neither the data nor the scripts that read it are published. The calculations that use such data ("load of schools", travel by bus) are in the code and work with any list you have the right to use: import it in the Data Center.
 
 ## Land in other use
 
@@ -85,23 +72,14 @@ python scripts/osm_city/bishkek_services.py load <folder> "Бишкек, вес�
 
 ## Bus lines
 
-| Data | Source | Read on | Licence |
-| --- | --- | --- | --- |
-| 178 lines of buses, electric buses and minibuses, city and suburbs, each direction on its own | the open map of the city hall, [e-meria.kg/transport-map](https://e-meria.kg/transport-map) | 27 December 2026 | **not stated** |
+OpenStreetMap has some lines of public transport as relations. `extra.py routes` takes the ones you name:
 
 ```
-python scripts/osm_city/bishkek_bus.py <folder>
-python scripts/osm_city/extra.py add <folder> "Бишкек, весь город"
+python scripts/osm_city/extra.py routes <folder> <country.osm.pbf> <date> <relation id>,<relation id>...
+python scripts/osm_city/extra.py add <folder> "<name of the city in ATLAS>"
 ```
 
-- The list and the course of the lines are given by the site to any visitor. The places of vehicles are behind a check against robots: they are not read.
-- **No licence is stated.** The data serves on this computer. Before anything made from it is published, ask `cdt@meria.kg`. The files are not in git.
-- Checked: every line lies on the streets of OpenStreetMap (97 to 100% of its length within 25 m); № 1 and № 145, mapped in OpenStreetMap too, agree with it on 82 to 98% of their length. Many records were changed in November and December 2026, № 59 that started on 22 December is there.
-- There is no timetable and no interval. The wait is an assumption (7 minutes) and it matters much: from the centre 188,000 residents are within 30 minutes with a wait of 7 minutes, 303,000 with 3 minutes.
-- Night variants of № 3, 13, 16, 19, 35, 45 and 55 are left out. The source does not mark them; they were told apart by the numbers of their records.
-- Suburban lines are cut at the edge of the map.
-
-Looked at and not used: 2GIS (the terms of its directory API forbid saving the data; those of its transport API were not read), Wikiroutes (closed to programs like this one), OpenStreetMap (33 lines, most of them old). No GTFS of Bishkek was found.
+There is no timetable and no interval. The wait at a stop is an assumption that you set, and it matters much.
 
 ## Outside map backgrounds
 

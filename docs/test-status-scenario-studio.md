@@ -1,6 +1,6 @@
-# Mission 02 and 03: tests and measurements
+# Tests and measurements: scenario studio and data quality
 
-26 December 2026, on the development computer (Windows 11, Chrome). Figures of the first version are in [ATLAS_TEST_STATUS.md](ATLAS_TEST_STATUS.md).
+26 December 2026, on the development computer (Windows 11, Chrome). Figures of the first version are in [docs/test-status.md](test-status.md).
 
 ## Results
 

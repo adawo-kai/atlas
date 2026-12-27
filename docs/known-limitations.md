@@ -5,16 +5,15 @@ Read this before relying on a result or opening ATLAS to other people.
 ## Not verified
 
 - **Containers.** Dockerfiles and `docker-compose.yml` are written, the compose file passes `docker compose config`. No image was built or started.
-- **Continuous integration.** `.github/workflows/ci.yml` has never run: nothing was pushed.
 - **Claude as the language model.** The code follows the documentation and is tested with a stand-in. No real request was made, because no key was available. Quality and cost of answers are unknown.
 - **Load.** Measured by one person on one computer. Many people at once, a city of a million objects and long operation were not tested.
 - **Browsers.** Tested in Chrome only.
-- **Security.** Reviewed by an AI reviewer, its seven findings were fixed, see [ATLAS_TEST_STATUS.md](ATLAS_TEST_STATUS.md); the code of mission 02 was reviewed again, twelve findings were fixed, see [ATLAS_MISSION_02_TESTS.md](ATLAS_MISSION_02_TESTS.md). There was no independent professional penetration test.
+- **Security.** Reviewed by an AI reviewer, its seven findings were fixed, see [docs/test-status.md](test-status.md); the scenario studio was reviewed again, twelve findings were fixed, see [docs/test-status-scenario-studio.md](test-status-scenario-studio.md). There was no independent professional penetration test.
 
 ## Data
 
 - OpenStreetMap shows what volunteers have drawn. A missing school in ATLAS may stand in the real city.
-- Access is counted for buildings, not for people: there is no population data.
+- Residents are counted only where a grid of population was added; the demonstration city has none and is counted in buildings.
 - The difference between two dates mixes construction with better mapping.
 - Not all names in the demonstration are translated.
 
@@ -27,8 +26,8 @@ Read this before relying on a result or opening ATLAS to other people.
 - Suggested findings and reports always use metric units.
 - A scenario is a comparison under assumptions. It does not predict traffic, prices, demand or behaviour, and does not check ownership, rules or cost.
 
-- Residents are an estimate (see `ATLAS_DATA_SOURCES.md`). New housing in a scenario does not add people. The demonstration city has no grid of residents and is still counted in buildings.
-- "Where to build" knows only what is mapped. Free land is often a yard, and nothing is known about its owner, slope, pipes or plans. Every place has to be checked on the spot. For Bishkek about eighty proposals were looked at from above and turned down before thirty were left: substations, yards, car parks and building sites are often not on the map. A person can turn down a place (`avoid`) or give a list of plots (up to 60).
+- Residents are an estimate (see `docs/data-sources.md`). New housing in a scenario does not add people. The demonstration city has no grid of residents and is still counted in buildings.
+- "Where to build" knows only what is mapped. Free land is often a yard, and nothing is known about its owner, slope, pipes or plans. Every place has to be checked on the spot. Substations, yards, car parks and building sites are often not on the map. A person can turn down a place (`avoid`) or give a list of plots (up to 60).
 - The load of schools rests on a list without a date and says nothing about shifts.
 
 ## Product

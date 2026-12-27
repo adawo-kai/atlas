@@ -1,6 +1,6 @@
-# Mission 02 and 03: decisions
+# Decisions: scenario studio and data quality
 
-Decisions of the first version are in [ATLAS_DECISIONS.md](ATLAS_DECISIONS.md) and still hold.
+Decisions of the first version are in [docs/decisions.md](decisions.md) and still hold.
 
 | Decision | Why | Price |
 | --- | --- | --- |

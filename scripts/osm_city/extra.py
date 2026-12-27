@@ -3,13 +3,12 @@
     uv run --no-project --with rasterio --with shapely python scripts/osm_city/extra.py people <folder> <population.tif> <date>
     python scripts/osm_city/extra.py routes <folder> <country.osm.pbf> <date> <relation id>,<relation id>...
     python scripts/osm_city/extra.py taken <folder> <country.osm.pbf> <date>
-    python scripts/osm_city/bishkek_bus.py <folder>          the lines of Bishkek as the city publishes them
     python scripts/osm_city/extra.py add <folder> "<name of the city in ATLAS>"
 
 People: the grid of WorldPop, https://data.worldpop.org (CC BY 4.0), "Global_2015_2030 ... constrained". A cell belongs to the city when its centre lies in the outline of city.json.
 Routes: only lines named by their relation, because old lines stay on the map for years. Those make files, "add" puts them into a city; what the city already has stays as it is, only the lines of the city take the place of the few from OpenStreetMap.
 Taken land: markets, prisons, car parks, railway lines and the like, so that nothing new is proposed on them.
-Run the last four with the Python of backend/.venv.
+Run the last three with the Python of backend/.venv.
 """
 import gzip
 import json

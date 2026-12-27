@@ -1,4 +1,4 @@
-"""File storage. Only this module knows where files live, so an S3-compatible backend can replace it (see ATLAS_DECISIONS.md)."""
+"""File storage. Only this module knows where files live, so an S3-compatible backend can replace it (see docs/decisions.md)."""
 import hashlib
 import uuid
 from pathlib import Path

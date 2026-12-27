@@ -1,88 +1,92 @@
+![ATLAS](docs/img/cover.webp)
+
 # ATLAS
 
-Urban Intelligence & Digital Twin Platform. ATLAS brings the map, the data, the calculations, the what-if scenarios and the reports of a city into one place, and shows for every figure which data and which method it comes from.
+Urban intelligence and digital twin platform. ATLAS brings the map, the data, the calculations, the what-if scenarios and the reports of a city into one place, and shows for every figure which data and which method it comes from.
 
-![City Explorer](web/public/shots/en-explorer.webp)
+[![CI](https://github.com/adawo-kai/atlas/actions/workflows/ci.yml/badge.svg)](https://github.com/adawo-kai/atlas/actions/workflows/ci.yml)
+![Python](https://img.shields.io/badge/Python-3.13-1F6B7A) ![FastAPI](https://img.shields.io/badge/FastAPI-1F6B7A) ![PostGIS](https://img.shields.io/badge/PostgreSQL_17-PostGIS-1F6B7A) ![Next.js](https://img.shields.io/badge/Next.js-MapLibre-1F6B7A)
 
-Русская инструкция по запуску: [docs/launch.ru.md](docs/launch.ru.md)
+**По-русски.** ATLAS это цифровая копия города. На карте видно каждое здание, парк и улицу. Можно спросить, где не хватает парков и как далеко идти до школы, нарисовать новый парк и увидеть, что изменится, а потом скачать отчёт. Демо показывает центр Бишкека на открытых данных. [Как запустить](docs/launch.ru.md)
 
-## What works
+## See it
 
-| Part | What it does |
+| Explore the city | Test an idea |
 | --- | --- |
-| Start screen | What is far from home, in plain words and in numbers of residents, with a map for each kind of service |
-| City Explorer | Vector map with layers, order, opacity, filters, 3D, search, object details with their source, measuring, drawing, saved views |
-| Data quality | 22 checks of every dataset, history, objects on the map, export, corrections as new versions that can be taken back |
-| Data Center | Import of GeoJSON, CSV, KML, zipped Shapefile and GeoPackage; every rejected or repaired record is listed; versions, source, licence, date |
-| Analytics | 20 calculations: where to build a park, a school or a clinic so that it helps the most residents, reach on foot and by bus, area overview, building density, land use, distribution, area comparison, green space, service coverage, walking access, catchment, route, network check, scenario comparison, two scenarios, district profile, underserved places, straight line against real walk, change over time |
-| Scenario Lab | Add, change and remove objects on a copy of the city, undo and redo, history, status, save versions, compare with the present state or with another scenario by the same code |
-| AI Copilot | Answers only from calculations, with links to them. Works without any AI service; Claude can be connected. Ten narrow agents compose a checked report |
-| Reports | Thirteen kinds with charts, in PDF, HTML, CSV and GeoJSON, English and Russian |
-| Teams | Organizations, six roles, invitations, restricted cities, comments, activity, audit log |
+| ![City Explorer](web/public/shots/en-explorer.webp) | ![Scenario Lab](web/public/shots/en-scenario.webp) |
+| Every object opens with its source, licence and date. | Add a park on a copy of the city and compare it with today by the same code. |
 
-The demonstration city is the centre of Bishkek: real OpenStreetMap data for December 2026 and December 2020.
+| Ask in plain words | Take the result away |
+| --- | --- |
+| ![AI Copilot](web/public/shots/en-copilot.webp) | ![Report](web/public/shots/en-report.webp) |
+| The assistant answers only from calculations and links to them. | Thirteen kinds of reports in PDF, HTML, CSV and GeoJSON. |
+
+## What it does
+
+| Part | What you get |
+| --- | --- |
+| Start screen | What is far from home, in plain words, with a map for each kind of service |
+| City Explorer | Vector map with layers, filters, 3D, search, measuring, drawing, saved views |
+| Data Center | Import of GeoJSON, CSV, KML, Shapefile and GeoPackage; every rejected or repaired record is listed; versions, source, licence, date |
+| Data quality | 22 checks of every dataset, corrections as new versions that can be taken back |
+| Analytics | 20 calculations: walking access, green space, building density, underserved places, where to build a park, a school or a clinic |
+| Scenario Lab | Add, change and remove objects on a copy of the city, undo, history, comparison |
+| AI Copilot | Works without any AI service; Claude can be connected. A number that no calculation produced never reaches the answer |
+| Teams | Organizations, six roles, invitations, comments, audit log, two-step sign-in |
 
 ATLAS is a planning tool. A scenario shows a **modeled result under the selected assumptions**, not a forecast. ATLAS does not follow people, does not build profiles of residents and does not control infrastructure.
 
-Status: a working first version that runs on one computer. It has not been deployed to the internet or tested under load by many users. Read [ATLAS_KNOWN_LIMITATIONS.md](ATLAS_KNOWN_LIMITATIONS.md) before you rely on it.
+## How it is built
+
+```mermaid
+flowchart LR
+  B[Browser<br>Next.js, MapLibre] -->|/api/v1| A[FastAPI]
+  A --> D[(PostgreSQL<br>PostGIS)]
+  W[Worker<br>calculations, reports, backups] --> D
+  A -. optional .-> C[Claude]
+```
+
+Three ideas carry the rest:
+
+- **A dataset never changes, it gets a new version.** A result can be repeated later with exactly the data it was made from.
+- **Calculations do not know whether a scenario is on.** They read one "effective state" of the city, so the present and the plan are always compared by the same code.
+- **No figure without a run.** Every number in a report or an answer leads to a stored calculation with its parameters, method version and sources.
+
+More in [Architecture](docs/architecture.md) and [Decisions](docs/decisions.md).
 
 ## Run it
 
-You need Python 3.13 with [uv](https://docs.astral.sh/uv/), Node.js 24, and PostgreSQL 17 with PostGIS 3.
+You need Python 3.13 with [uv](https://docs.astral.sh/uv/), Node.js 24, and PostgreSQL 17 with PostGIS 3. On Windows put the PostgreSQL binaries (the EDB zip archive and the PostGIS bundle) into `.local/pgsql`.
 
-**On this computer everything is already installed** (a portable PostgreSQL is in `.local/pgsql`):
-
-```
+```bash
+git clone https://github.com/adawo-kai/atlas && cd atlas
+cd backend && uv sync && cd ..
+cd web && npm ci && cd ..
+python scripts/dev.py setup        # random passwords and keys go to .env
 python scripts/dev.py start        # database, API, worker, web app
 python scripts/dev.py seed         # demonstration city; sign-in details go to .local/demo-login.txt
-python scripts/dev.py status
-python scripts/dev.py stop
 ```
 
-Then open http://127.0.0.1:3010
+Open http://127.0.0.1:3010. The description of the API is at http://127.0.0.1:8010/api/docs. Docker files are in the repository, see [Deployment](docs/deployment.md).
 
-**On another computer**
-
-1. Put PostgreSQL 17 binaries with PostGIS into `.local/pgsql` (Windows: the EDB zip archive and the PostGIS bundle), or use Docker (`docker compose up --build`, see [docs/deployment.md](docs/deployment.md)).
-2. `cd backend && uv sync`
-3. `cd web && npm ci`
-4. `python scripts/dev.py setup`, then `start` and `seed`
-
-## Connect Claude (optional)
-
-Without it the assistant recognises a fixed set of questions with built-in rules, and nothing leaves the server.
-
-```
-ant auth login   # or set ANTHROPIC_API_KEY, ant CLI: https://platform.claude.com/docs/en/cli-sdks-libraries/cli/quickstart
-```
-
-The ATLAS server itself reads its key from `.env`: `ATLAS_AI_PROVIDER=anthropic` and `ATLAS_ANTHROPIC_API_KEY`. The default model `claude-opus-5-6` needs 30-day data retention on the side of Anthropic. If the model declines a request, the server-side fallback of the API answers with another Claude model. Questions, names of districts and datasets, and results of calculations are sent; files are not. The interface says which mode is on.
+To connect Claude, set `ATLAS_AI_PROVIDER=anthropic` and `ATLAS_ANTHROPIC_API_KEY` in `.env`. Questions, names of districts and results of calculations are then sent to Anthropic; files are not. The interface says which mode is on.
 
 ## Tests
 
-```
-python scripts/dev.py test -n 4        # backend, on the separate database atlas_test
+```bash
+python scripts/dev.py test -n 4                                # backend, on a separate database
 cd web && npm run typecheck && npm run lint && npm test
-cd web && npm run e2e                  # browser, needs the running application
+cd web && npm run e2e                                          # browser, needs the running application
 ```
 
-The browser tests register several people an hour from one address, so set `ATLAS_REGISTRATIONS_PER_HOUR=200` in `.env` on a development computer.
+What was run, what was measured and what a security review found is written down in [Test status](docs/test-status.md).
 
-## Administration
+## Before you rely on it
 
-```
-cd backend && .venv/Scripts/python -m atlas.admin reset-password person@example.com
-cd backend && .venv/Scripts/python -m atlas.admin reset-two-step person@example.com   # phone and recovery codes are lost
-python scripts/dev.py backup           # encrypted archive of database and files in .local/backups; the worker also makes one a day
-python scripts/dev.py export-key FILE  # keep this file outside the computer: without the key no archive can be opened
-python scripts/dev.py check-backup     # restores the newest archive into a separate database and compares every table and file
-python scripts/dev.py reset-demo --ru  # deletes and makes again only the demonstration organization (without --ru in English)
-```
+This is a working first version. It has not been deployed to the internet, tested under load by many users or checked by an independent security firm. Read [Known limitations](docs/known-limitations.md).
 
 ## Documents
 
-[Architecture](ATLAS_ARCHITECTURE.md) · [Decisions](ATLAS_DECISIONS.md) · [Data sources](ATLAS_DATA_SOURCES.md) · [Test status](ATLAS_TEST_STATUS.md) · [Known limitations](ATLAS_KNOWN_LIMITATIONS.md) · [Progress](ATLAS_PROGRESS.md) · [Mission 02 and 03](ATLAS_MISSION_02_PROGRESS.md) · [Roadmap](ATLAS_ROADMAP.md) · [Repository audit](ATLAS_REPOSITORY_AUDIT.md) · [Next session](ATLAS_NEXT_SESSION.md) · [Deployment](docs/deployment.md)
+[Architecture](docs/architecture.md) · [Decisions](docs/decisions.md) · [Data sources](docs/data-sources.md) · [Test status](docs/test-status.md) · [Known limitations](docs/known-limitations.md) · [Roadmap](docs/roadmap.md) · [Deployment](docs/deployment.md) · [Restore from a backup](docs/restore.ru.md) (Russian)
 
-API description on a development server: http://127.0.0.1:8010/api/docs
-
-Map data © OpenStreetMap contributors, [ODbL](https://www.openstreetmap.org/copyright). Typeface IBM Plex, SIL Open Font License.
+Made by [Ilim Alisherov](https://github.com/adawo-kai) with Claude Code. Map data © OpenStreetMap contributors, [ODbL](https://www.openstreetmap.org/copyright). Typeface IBM Plex, SIL Open Font License.

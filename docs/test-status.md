@@ -1,6 +1,6 @@
 # Test status
 
-State of the first version, 26 December 2026, midday, on the development computer (Windows 11, Chrome). **Newer results: [ATLAS_MISSION_02_TESTS.md](ATLAS_MISSION_02_TESTS.md).**
+State of the first version, 26 December 2026, midday, on the development computer (Windows 11, Chrome). **Newer results: [docs/test-status-scenario-studio.md](test-status-scenario-studio.md).**
 
 | Check | Result |
 | --- | --- |
