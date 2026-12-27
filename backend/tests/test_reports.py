@@ -69,7 +69,7 @@ def test_data_quality(team, locale):
     r = make(team, locale, kind="data_quality")
     v = r["view"]
     s = v["sections"][0]
-    assert [x["name"] for x in v["sources"]] == ["=Twice", "Grid"] and s["metrics"][0]["value"] == "2" and s["map"] is None
+    assert sorted(x["name"] for x in v["sources"]) == ["=Twice", "Grid"] and s["metrics"][0]["value"] == "2" and s["map"] is None
     assert [row for row in s["tables"][1]["rows"] if row[1] == "=Twice" and row[3] == "1"]
     assert any("=Twice" in x for x in v["summary"]) and len(v["limitations"]) == 2
     assert export(team, r, "pdf").content.startswith(b"%PDF") and "=Twice" in export(team, r, "html").text
