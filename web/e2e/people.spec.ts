@@ -20,7 +20,8 @@ test('the first screen says what is far, and a found place becomes a scenario', 
   await page.getByLabel(say('form.places')).fill('2')
   await page.getByRole('button', { name: say('form.calculate') }).click()
   const run = page.locator('[data-testid=run][data-kind=site_search]')
-  await expect(run).toBeVisible({ timeout: 60_000 })
+  await page.waitForURL(/run=/) // until then the page shows the latest search of anybody, for example one made for a report
+  await expect(run.locator('table').first().locator('tbody tr')).toHaveCount(2, { timeout: 60_000 })
   // The first place turns out to be a yard: the search brings another one in its stead.
   const first = await run.locator('table').first().innerText()
   await run.getByRole('checkbox', { name: 'Place 1' }).check()
@@ -42,6 +43,7 @@ test('the first screen says what is far, and a found place becomes a scenario', 
   await own.fill(`${lat}, ${lon}`)
   await page.getByRole('button', { name: say('form.calculate') }).click()
   await expect(run.getByText(/Only the given places are compared: 1/)).toBeVisible({ timeout: 60_000 })
+  await expect(run.locator('table').first().locator('tbody tr')).toHaveCount(1)
   await run.getByRole('button', { name: /^Make a scenario/ }).click()
   await page.waitForURL(/scenarios\/[0-9a-f-]{36}$/)
   await expect(page.getByRole('button', { name: 'Place 1' })).toBeVisible()
