@@ -15,7 +15,7 @@ State of the first version, 26 December 2026, midday, on the development compute
 | `scripts/dev.py check-backup`: restored into a separate database | 29 tables, row counts equal |
 | `docker compose config` | accepted |
 
-**Not run:** container builds, CI, a live request to Claude, other browsers, an outside penetration test.
+**Not run:** container builds, a live request to Claude, other browsers, an outside penetration test.
 
 ## The twelve browser steps
 

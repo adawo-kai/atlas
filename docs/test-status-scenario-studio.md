@@ -99,4 +99,4 @@ The search for places was compared with a full search over all places, and a fou
 
 ## Not checked
 
-Containers and CI were never run. No request was made to a real AI model. Only Chrome. No outside penetration test. Many people at once for a long time.
+Containers were never built. CI runs the backend tests, the web tests and the web build on every push. No request was made to a real AI model. Only Chrome. No outside penetration test. Many people at once for a long time.
